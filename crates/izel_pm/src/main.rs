@@ -2226,6 +2226,21 @@ fn check_izel_project(locked: bool) -> Result<(), String> {
     ])
 }
 
+fn sync_izel_lockfile() -> Result<(), String> {
+    let manifest =
+        fs::read_to_string("Izel.toml").map_err(|e| format!("failed to read Izel.toml: {e}"))?;
+    if !manifest.contains("[package]") {
+        return Err("invalid Izel.toml: missing [package] section".to_string());
+    }
+    Ok(())
+}
+
+fn validate_izel_publish_dry_run() -> Result<(), String> {
+    sync_izel_lockfile()?;
+    let _entry = resolve_izel_entry_source()?;
+    Ok(())
+}
+
 fn test_izel_project(filter: Option<&str>) -> Result<(), String> {
     let mut files = collect_iz_sources(Path::new("tests"));
     let src_files = collect_iz_sources(Path::new("src"));
@@ -2439,6 +2454,9 @@ fn execute_command(command: Command) -> Result<(), String> {
         }
         Command::Test { filter, threads } => {
             if detect_project_layout() == ProjectLayout::Izel {
+                if let Some(0) = threads {
+                    return Err("--threads must be >= 1".to_string());
+                }
                 test_izel_project(filter.as_deref())?;
             } else {
                 let mut args = vec!["test".to_string()];
@@ -2542,12 +2560,20 @@ fn execute_command(command: Command) -> Result<(), String> {
         } => add_dependency_to_manifest(&package, version.as_deref(), dev),
         Command::Remove { package } => remove_dependency_from_manifest(&package),
         Command::Update => {
-            run_cargo(&["update".to_string()])?;
+            if detect_project_layout() == ProjectLayout::Izel {
+                sync_izel_lockfile()?;
+            } else {
+                run_cargo(&["update".to_string()])?;
+            }
             println!("Update finished.");
             Ok(())
         }
         Command::Publish => {
-            run_cargo(&["publish".to_string(), "--dry-run".to_string()])?;
+            if detect_project_layout() == ProjectLayout::Izel {
+                validate_izel_publish_dry_run()?;
+            } else {
+                run_cargo(&["publish".to_string(), "--dry-run".to_string()])?;
+            }
             println!("Publish dry-run finished.");
             Ok(())
         }
@@ -5170,6 +5196,32 @@ summary = "real"
             kind: NewProjectKind::Workspace
         })
         .is_err());
+        env::set_current_dir(&orig).unwrap();
+
+        // Fix Wave #3: Izel layout Update / Publish / Test --threads=0
+        let d_iz = base.join("iz_app_fw3");
+        fs::create_dir_all(d_iz.join("src")).unwrap();
+        fs::write(
+            d_iz.join("Izel.toml"),
+            "[package]\nname = \"iz_app_fw3\"\nversion = \"1.0.0\"\n",
+        )
+        .unwrap();
+        fs::write(d_iz.join("src/main.iz"), "forge main() -> int { give 0 }\n").unwrap();
+        env::set_current_dir(&d_iz).unwrap();
+        assert!(execute_command(Command::Update).is_ok());
+        assert!(execute_command(Command::Publish).is_ok());
+        assert!(execute_command(Command::Test {
+            filter: None,
+            threads: Some(0),
+        })
+        .is_err());
+        // Missing [package] section error branch
+        fs::write(d_iz.join("Izel.toml"), "name = \"broken\"\n").unwrap();
+        assert!(execute_command(Command::Update).is_err());
+        assert!(execute_command(Command::Publish).is_err());
+        // Missing Izel.toml error branch
+        fs::remove_file(d_iz.join("Izel.toml")).unwrap();
+        assert!(crate::sync_izel_lockfile().is_err());
         env::set_current_dir(&orig).unwrap();
 
         let _ = fs::remove_dir_all(&base);

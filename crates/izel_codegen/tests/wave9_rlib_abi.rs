@@ -16,5 +16,11 @@ fn wave9_rlib_https_non_test_tool_path() {
         50,
     );
     assert!(!ptr.is_null());
+    let body = unsafe { std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned() };
+    assert!(
+        body.is_empty(),
+        "expected empty body on transport failure, got {body:?}"
+    );
+    assert_eq!(izel_codegen::izel_io_last_status(), -1);
     unsafe { libc::free(ptr.cast()) };
 }

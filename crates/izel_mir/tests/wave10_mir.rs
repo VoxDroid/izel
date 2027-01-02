@@ -1164,7 +1164,7 @@ fn test_v100_track_a_raii_soundness_and_coverage() {
         };
         let body = lowerer.lower_forge(&forge);
         assert_eq!(count_calls(&body, "free"), 1);
-        assert_eq!(count_calls(&body, "__izel_auto_free"), 1);
+        assert_eq!(count_calls(&body, "__izel_auto_free"), 0);
     }
 
     // 5. Nested temporary call drops + compound expressions in resolve_drop_fn_for_binding.
@@ -1898,5 +1898,244 @@ fn test_v100_raii_scope_drops_and_peek_drop_fn_coverage() {
     assert!(
         free_calls >= 3,
         "expected >=3 auto-free calls, got {free_calls}"
+    );
+}
+
+#[test]
+fn test_v100_fix_wave3_zone_exit_and_raii_soundness() {
+    use izel_hir::{HirBlock, HirExpr, HirForge, HirStmt};
+    use izel_mir::lower::MirLowerer;
+    use izel_parser::ast::Literal;
+    use izel_resolve::DefId;
+    use izel_span::Span;
+    use izel_typeck::type_system::{PrimType, Type};
+
+    let sp = Span::dummy();
+    let str_ty = Type::Prim(PrimType::Str);
+    let int_ty = Type::Prim(PrimType::I32);
+    let void_ty = Type::Prim(PrimType::Void);
+
+    let mk_concat = |a: &str, b: &str| {
+        HirExpr::Call(
+            Box::new(HirExpr::Ident(
+                "concat".into(),
+                DefId(10),
+                void_ty.clone(),
+                sp,
+            )),
+            vec![
+                HirExpr::Literal(Literal::Str(a.into())),
+                HirExpr::Literal(Literal::Str(b.into())),
+            ],
+            vec![],
+            str_ty.clone(),
+        )
+    };
+    let mk_free = |name: &str, did: usize| {
+        HirExpr::Call(
+            Box::new(HirExpr::Ident(
+                "free".into(),
+                DefId(11),
+                void_ty.clone(),
+                sp,
+            )),
+            vec![HirExpr::Ident(name.into(), DefId(did), str_ty.clone(), sp)],
+            vec![],
+            void_ty.clone(),
+        )
+    };
+
+    // 1. Discarded block yielding tracked local must drop it and NOT poison next static block
+    let blk_yield_tracked = HirExpr::Block {
+        block: HirBlock {
+            stmts: vec![HirStmt::Let {
+                name: "tmp_s".into(),
+                def_id: DefId(501),
+                ty: str_ty.clone(),
+                init: Some(mk_concat("a", "b")),
+                span: sp,
+            }],
+            expr: Some(Box::new(HirExpr::Ident(
+                "tmp_s".into(),
+                DefId(501),
+                str_ty.clone(),
+                sp,
+            ))),
+            span: sp,
+        },
+        ty: str_ty.clone(),
+    };
+    let blk_static = HirExpr::Block {
+        block: HirBlock {
+            stmts: vec![],
+            expr: Some(Box::new(HirExpr::Literal(Literal::Str("static".into())))),
+            span: sp,
+        },
+        ty: str_ty.clone(),
+    };
+    // 2. Given with block arms yielding tracked locals must track drop on result
+    let given_block_arms = HirExpr::Given {
+        cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
+        then_block: HirBlock {
+            stmts: vec![HirStmt::Let {
+                name: "t1".into(),
+                def_id: DefId(502),
+                ty: str_ty.clone(),
+                init: Some(mk_concat("x", "y")),
+                span: sp,
+            }],
+            expr: Some(Box::new(HirExpr::Ident(
+                "t1".into(),
+                DefId(502),
+                str_ty.clone(),
+                sp,
+            ))),
+            span: sp,
+        },
+        else_expr: Some(Box::new(HirExpr::Block {
+            block: HirBlock {
+                stmts: vec![HirStmt::Let {
+                    name: "t2".into(),
+                    def_id: DefId(503),
+                    ty: str_ty.clone(),
+                    init: Some(mk_concat("p", "q")),
+                    span: sp,
+                }],
+                expr: Some(Box::new(HirExpr::Ident(
+                    "t2".into(),
+                    DefId(503),
+                    str_ty.clone(),
+                    sp,
+                ))),
+                span: sp,
+            },
+            ty: str_ty.clone(),
+        })),
+        ty: str_ty.clone(),
+    };
+    // 3. Conditional free inside given must NOT double-free outer binding at scope exit
+    let cond_free = HirExpr::Given {
+        cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
+        then_block: HirBlock {
+            stmts: vec![HirStmt::Expr(mk_free("outer_s", 504))],
+            expr: None,
+            span: sp,
+        },
+        else_expr: None,
+        ty: void_ty.clone(),
+    };
+    // 4. Call with block arg yielding tracked local must drop temp after call
+    let call_with_blk_arg = HirExpr::Call(
+        Box::new(HirExpr::Ident(
+            "println".into(),
+            DefId(12),
+            void_ty.clone(),
+            sp,
+        )),
+        vec![HirExpr::Block {
+            block: HirBlock {
+                stmts: vec![HirStmt::Let {
+                    name: "arg_s".into(),
+                    def_id: DefId(505),
+                    ty: str_ty.clone(),
+                    init: Some(mk_concat("m", "n")),
+                    span: sp,
+                }],
+                expr: Some(Box::new(HirExpr::Ident(
+                    "arg_s".into(),
+                    DefId(505),
+                    str_ty.clone(),
+                    sp,
+                ))),
+                span: sp,
+            },
+            ty: str_ty.clone(),
+        }],
+        vec![],
+        void_ty.clone(),
+    );
+    // 5. Zone with early return must emit ZoneExit once (not dead ZoneExit after terminator)
+    let zone_early_ret = HirExpr::Zone {
+        name: "scratch".into(),
+        body: HirBlock {
+            stmts: vec![HirStmt::Expr(HirExpr::Return(Some(Box::new(
+                HirExpr::Literal(Literal::Int(0)),
+            ))))],
+            expr: None,
+            span: sp,
+        },
+        ty: int_ty.clone(),
+    };
+
+    let f = HirForge {
+        name: "fw3_raii_zone".into(),
+        def_id: DefId(999),
+        params: vec![],
+        ret_type: int_ty.clone(),
+        body: Some(HirBlock {
+            stmts: vec![
+                HirStmt::Expr(blk_yield_tracked),
+                HirStmt::Let {
+                    name: "st".into(),
+                    def_id: DefId(506),
+                    ty: str_ty.clone(),
+                    init: Some(blk_static),
+                    span: sp,
+                },
+                HirStmt::Let {
+                    name: "g_res".into(),
+                    def_id: DefId(507),
+                    ty: str_ty.clone(),
+                    init: Some(given_block_arms),
+                    span: sp,
+                },
+                HirStmt::Let {
+                    name: "outer_s".into(),
+                    def_id: DefId(504),
+                    ty: str_ty.clone(),
+                    init: Some(mk_concat("o", "1")),
+                    span: sp,
+                },
+                HirStmt::Expr(cond_free),
+                HirStmt::Expr(call_with_blk_arg),
+                HirStmt::Expr(zone_early_ret),
+            ],
+            expr: None,
+            span: sp,
+        }),
+        requires: vec![],
+        ensures: vec![],
+        attributes: vec![],
+        name_span: sp,
+        span: sp,
+    };
+
+    let mut lowerer = MirLowerer::new();
+    let body = lowerer.lower_forge(&f);
+
+    let mut auto_frees = 0usize;
+    let mut zone_exits = 0usize;
+    for blk in body.blocks.node_weights() {
+        for inst in &blk.instructions {
+            match inst {
+                izel_mir::Instruction::Call(_, name, _) if name == "__izel_auto_free" => {
+                    auto_frees += 1;
+                }
+                izel_mir::Instruction::ZoneExit(z) if z == "scratch" => {
+                    zone_exits += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    // blk_yield_tracked (1) + call_with_blk_arg (1) + g_res at early return (1) = 3;
+    // st (static) and outer_s (conditionally freed) must NOT be auto-freed!
+    assert_eq!(
+        auto_frees, 3,
+        "expected exactly 3 auto-frees, got {auto_frees}"
+    );
+    assert_eq!(
+        zone_exits, 1,
+        "expected exactly 1 ZoneExit on early return, got {zone_exits}"
     );
 }

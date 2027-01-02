@@ -1,6 +1,6 @@
 # 10. Standard Library & Developer Tooling
 
-Izel ships with a 32-module zero-dependency standard library under `std/` and an integrated toolchain (`izelc`, `izel`, `izel-lsp`, `izel-fmt`, `izel-lint`, `izel-doc`) backed by a literal **100.00% nightly function/branch/line/region coverage gate**.
+Izel ships with a 47-module zero-dependency standard library under `std/` and an integrated toolchain (`izelc`, `izel`, `izel-lsp`, `izel-fmt`, `izel-lint`, `izel-doc`) backed by a literal **100.00% nightly function/branch/line/region coverage gate**.
 
 ## Standard Library Modules (`std/*.iz`)
 

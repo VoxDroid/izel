@@ -61,7 +61,7 @@ forge main() -> int {
 
 Runtime-backed string builders (`slice`, `concat`, `trim`, `replace`, `to_lower`, `to_upper`, `path_join`, `path_basename`, `path_dirname`, `path_ext`, `path_stem`, and `env_get_or`) return heap-allocated null-terminated strings. Release them with `str_free`, `path_free_str`, or `env_free_str` when finished, or allocate bulk temporary records inside a deterministic `zone` arena (`std/mem`).
 
-## Everyday JSON & HTTP Workflows (`v0.115.0`)
+## Everyday JSON & HTTP Workflows (`v1.0.0`)
 
 `std/json` and `std/http` include ergonomic string-returning builders and extractors so building and inspecting JSON API responses reads just as cleanly as Python or Rust:
 

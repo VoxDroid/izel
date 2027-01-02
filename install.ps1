@@ -185,6 +185,16 @@ try {
             if (Test-Path $StdDst) { Move-Item $StdDst $StdOld -Force }
             Move-Item $StdNew $StdDst -Force
         }
+        $LibSrc = Join-Path $StageDir "lib"
+        if (Test-Path $LibSrc) {
+            $LibDst = Join-Path $InstallDir "lib"
+            New-Item -ItemType Directory -Force -Path $LibDst | Out-Null
+            Copy-Item (Join-Path $LibSrc "*") $LibDst -Force
+        }
+        $LldSrc = Join-Path (Join-Path $StageDir "bin") "lld-link.exe"
+        if (Test-Path $LldSrc) {
+            Copy-Item $LldSrc (Join-Path $BinDir "lld-link.exe") -Force
+        }
     } catch {
         function Restore-IzelBinaries {
             param([string]$TargetBinDir, [string[]]$SwappedBins)

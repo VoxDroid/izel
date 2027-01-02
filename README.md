@@ -15,7 +15,7 @@
 
 ---
 
-**Izel** is a statically typed, ahead-of-time compiled systems programming language implemented in Rust, targeting **LLVM 17** and **WebAssembly**. It unifies lexical algebraic effect rows, zero-cost proof-carrying witnesses, and deterministic region-scoped zone arenas in a single 22-crate compiler toolchain.
+**Izel** is a statically typed, ahead-of-time compiled systems programming language implemented in Rust, targeting **LLVM 17** and **WebAssembly**. It unifies lexical algebraic effect rows, zero-cost proof-carrying witnesses, and deterministic region-scoped zone arenas in a 22-crate Rust compiler workspace plus standalone `izel_rt` static runtime crate.
 
 **[Website](https://voxdroid.github.io/izel/)** &middot; **[The Izel Book](https://voxdroid.github.io/izel/docs/)** &middot; **[Normative Spec](https://voxdroid.github.io/izel/spec/)** &middot; **[46 Examples](https://voxdroid.github.io/izel/examples/)** &middot; **[WASM Playground](https://voxdroid.github.io/izel/playground/)** &middot; **[Roadmap to v1.0](docs/ROADMAP_TO_V1.md)** &middot; **[Research Monograph (v0.4.0 PDF)](https://voxdroid.github.io/izel/papers/Izel_Technical_Monograph_v0.4.0.pdf)** &middot; **[Monograph (v0.4.0 DOCX)](https://voxdroid.github.io/izel/papers/Izel_Technical_Monograph_v0.4.0.docx)**
 
@@ -232,6 +232,8 @@ Supported by the pure-Izel Stage-3 compiler (verified end-to-end by [`tools/boot
 - **Control Flow & Pattern Matching**: `while`, `for i in start..end` / `..=`, `break`, `next`/`continue`, `given`/`else given`/`else` ladders, and `branch`/`match` with wildcard `_` arms.
 - **Data Structures & Expressions**: Collision-free 32-slot `shape` fields with chained `.field` / `.field[idx]` reads & mutable assignment (`=`, `+=`, `-=`, `*=`), `[e0, e1, ...]` array literals, Stage-1-aligned precedence for short-circuit `&&`/`||`, bitwise `& | ^ << >>`, unary `!`, `~`, `-`, and full 64-bit decimal, hex (`0x`), binary (`0b`), and underscore-separated literals (60/60 CI-gated suite).
 - **Systems & Numerics**: Native IEEE-754 `f64` builtins, Zone Arenas, `str_eq`, `mem_zero`, and single-command multi-file native linking (`izelc_stage3 main.iz out.ll -m mod.iz -o out_bin`).
+
+> **Scope note**: `compiler/izelc.iz` implements the verified Stage-3 bootstrap subset (untyped `i64` + `f64` builtins, shapes, arrays, control flow, zones) rather than full parity with Rust Stage-1 `izelc` (type-checking, RAII auto-drop, `libizel_rt.a`).
 
 Reproduce the full Stage-1 → Stage-5 fixed-point bootstrap and Stage-3 verification suite locally:
 

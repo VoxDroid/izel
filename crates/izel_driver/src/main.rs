@@ -305,7 +305,7 @@ fn main() -> Result<()> {
             Some(izel_session::Command::Lsp | izel_session::Command::Fmt { .. })
         )
     {
-        println!("⬡ Izel Compiler (izelc) — Active Prototype Pipeline.");
+        println!("⬡ Izel Compiler (izelc) v1.0.0");
         println!("Creator: @VoxDroid <izeno.contact@gmail.com>");
         println!("Repository: https://github.com/VoxDroid/izel\n");
     }

@@ -72,15 +72,70 @@ impl MirLowerer {
 
     fn auto_drop_fn_for_call(callee_name: &str) -> Option<&'static str> {
         match callee_name {
-            "concat" | "slice" | "replace" | "to_upper" | "to_lower" | "trim" | "str_concat"
-            | "str_slice" | "str_replace" | "str_to_upper" | "str_to_lower" | "str_trim"
-            | "str_repeat" | "path_str_slice" | "path_str_concat" | "to_str" | "read_file"
-            | "read_stdin" | "native_read_file" | "vec_new" | "vec_reserve" | "vec_push_grow"
-            | "intmap_new" | "map_new" | "env_get_or" | "net_tcp_read" | "https_request"
-            | "https_get" | "https_post_json" | "http_get_url" | "str_join2" | "fs_read_text"
-            | "json_get_str" | "json_get_str_or" | "json_escape" | "json_quote"
-            | "json_obj_join" | "http_body" | "http_query_pair" | "json_kv_str" | "json_kv_int"
-            | "json_kv_bool" | "json_obj_wrap" | "json_arr_wrap" => Some("__izel_auto_free"),
+            "concat"
+            | "slice"
+            | "replace"
+            | "to_upper"
+            | "to_lower"
+            | "trim"
+            | "str_concat"
+            | "str_slice"
+            | "str_replace"
+            | "str_to_upper"
+            | "str_to_lower"
+            | "str_trim"
+            | "str_repeat"
+            | "path_str_slice"
+            | "path_str_concat"
+            | "to_str"
+            | "read_file"
+            | "read_stdin"
+            | "native_read_file"
+            | "vec_new"
+            | "vec_reserve"
+            | "vec_push_grow"
+            | "intmap_new"
+            | "map_new"
+            | "env_get_or"
+            | "net_tcp_read"
+            | "https_request"
+            | "https_get"
+            | "https_post_json"
+            | "http_get_url"
+            | "str_join2"
+            | "fs_read_text"
+            | "json_get_str"
+            | "json_get_str_or"
+            | "json_escape"
+            | "json_quote"
+            | "json_obj_join"
+            | "http_body"
+            | "http_query_pair"
+            | "json_kv_str"
+            | "json_kv_int"
+            | "json_kv_bool"
+            | "json_obj_wrap"
+            | "json_arr_wrap"
+            | "net_tcp_read_hex"
+            | "net_udp_recv"
+            | "net_udp_recv_hex"
+            | "http_raw_request"
+            | "http_get"
+            | "http_get_hex"
+            | "http_post"
+            | "env_get"
+            | "env_cwd"
+            | "env_temp_dir"
+            | "fs_temp_dir"
+            | "args_get"
+            | "list_dir"
+            | "list_dir_structured"
+            | "read_file_bytes_hex"
+            | "path_join"
+            | "path_basename"
+            | "path_dirname"
+            | "path_ext"
+            | "path_stem" => Some("__izel_auto_free"),
             "zone_new" => Some("zone_free"),
             "strmap_new" | "strmap_put_grow" => Some("strmap_free"),
             _ => None,
@@ -107,6 +162,12 @@ impl MirLowerer {
             }
         }
         None
+    }
+
+    fn intersect_drop_scopes(base: &mut [Vec<(Local, String)>], branch: &[Vec<(Local, String)>]) {
+        for (dst, src) in base.iter_mut().zip(branch.iter()) {
+            dst.retain(|(l, _)| src.iter().any(|(sl, _)| sl == l));
+        }
     }
 
     fn track_drop(&mut self, local: Local, drop_fn: String) {
@@ -284,6 +345,9 @@ impl MirLowerer {
                 }
             }
             HirExpr::Given { .. } | HirExpr::Branch { .. } => {
+                if let Some((_, df)) = yielded {
+                    return Some(df);
+                }
                 if let Some(df) = self.peek_drop_fn_for_expr(val_expr) {
                     return Some(df);
                 }
@@ -661,11 +725,15 @@ impl MirLowerer {
                 let _ = self.lower_expr(target);
             }
             HirStmt::Expr(expr) => {
+                self.last_yielded_drop = None;
                 let rv = self.lower_expr(expr);
+                let yielded = self.last_yielded_drop.take();
                 if let (Some(df), Rvalue::Use(Operand::Move(l) | Operand::Copy(l))) =
                     (self.peek_drop_fn_for_expr(expr), rv)
                 {
                     self.emit_scope_drops(vec![(l, df)]);
+                } else if let Some((yl, ydf)) = yielded {
+                    self.emit_scope_drops(vec![(yl, ydf)]);
                 }
             }
         }
@@ -966,9 +1034,11 @@ impl MirLowerer {
                     .instructions
                     .push(Instruction::ZoneEnter(name.clone()));
                 let rv = self.lower_block(body);
-                self.body.blocks[self.current_block]
-                    .instructions
-                    .push(Instruction::ZoneExit(name.clone()));
+                if self.body.blocks[self.current_block].terminator.is_none() {
+                    self.body.blocks[self.current_block]
+                        .instructions
+                        .push(Instruction::ZoneExit(name.clone()));
+                }
                 self.active_zones.pop();
                 rv
             }
@@ -1163,9 +1233,13 @@ impl MirLowerer {
                 let mut operands = Vec::new();
                 let mut temp_drops: Vec<(usize, Local, String)> = Vec::new();
                 for (idx, arg) in args.iter().enumerate() {
+                    self.last_yielded_drop = None;
                     let rv = self.lower_expr(arg);
+                    let arg_yielded = self.last_yielded_drop.take();
                     let op = self.rvalue_to_operand(rv);
-                    if let HirExpr::Call(arg_callee, _, _, _) = arg {
+                    if let Some((yl, ydf)) = arg_yielded {
+                        temp_drops.push((idx, yl, ydf));
+                    } else if let HirExpr::Call(arg_callee, _, _, _) = arg {
                         if let HirExpr::Ident(arg_callee_name, _, _, _) = arg_callee.as_ref() {
                             if let Some(df) = Self::auto_drop_fn_for_call(arg_callee_name) {
                                 if let Operand::Copy(l) | Operand::Move(l) = op {
@@ -1423,10 +1497,20 @@ impl MirLowerer {
                     None
                 };
 
+                let mut merged_drop_scopes = self.drop_scopes.clone();
                 let saved_drop_scopes = self.drop_scopes.clone();
                 self.current_block = then_id;
+                self.last_yielded_drop = None;
                 let then_rv = self.lower_block(then_block);
+                let then_yielded = self.last_yielded_drop.take();
+                let then_df = then_yielded.map(|(_, d)| d).or_else(|| {
+                    then_block
+                        .expr
+                        .as_deref()
+                        .and_then(|t| self.peek_drop_fn_for_expr(t))
+                });
                 if self.body.blocks[self.current_block].terminator.is_none() {
+                    Self::intersect_drop_scopes(&mut merged_drop_scopes, &self.drop_scopes);
                     if let Some(rl) = res_local {
                         self.body.blocks[self.current_block]
                             .instructions
@@ -1441,10 +1525,16 @@ impl MirLowerer {
                         Some(Terminator::Goto(join_id));
                 }
 
-                self.drop_scopes = saved_drop_scopes.clone();
+                self.drop_scopes = saved_drop_scopes;
                 self.current_block = else_id;
+                self.last_yielded_drop = None;
+                let mut else_df = None;
                 if let Some(el) = else_expr {
                     let else_rv = self.lower_expr(el);
+                    let else_yielded = self.last_yielded_drop.take();
+                    else_df = else_yielded
+                        .map(|(_, d)| d)
+                        .or_else(|| self.peek_drop_fn_for_expr(el));
                     if self.body.blocks[self.current_block].terminator.is_none() {
                         if let Some(rl) = res_local {
                             self.body.blocks[self.current_block]
@@ -1454,6 +1544,7 @@ impl MirLowerer {
                     }
                 }
                 if self.body.blocks[self.current_block].terminator.is_none() {
+                    Self::intersect_drop_scopes(&mut merged_drop_scopes, &self.drop_scopes);
                     self.body.blocks.add_edge(
                         self.current_block,
                         join_id,
@@ -1463,10 +1554,15 @@ impl MirLowerer {
                         Some(Terminator::Goto(join_id));
                 }
 
-                self.drop_scopes = saved_drop_scopes;
+                self.drop_scopes = merged_drop_scopes;
                 self.current_block = join_id;
 
                 if let Some(rl) = res_local {
+                    if let (Some(tdf), Some(edf)) = (then_df, else_df) {
+                        if tdf == edf {
+                            self.last_yielded_drop = Some((rl, tdf));
+                        }
+                    }
                     Rvalue::Use(Operand::Copy(rl))
                 } else {
                     Rvalue::Use(Operand::Constant(Constant::Int(0)))
@@ -1514,7 +1610,9 @@ impl MirLowerer {
                 ));
                 self.lower_block(body);
                 self.loop_stack.pop();
-                self.drop_scopes = saved_drop_scopes;
+                let mut merged = saved_drop_scopes;
+                Self::intersect_drop_scopes(&mut merged, &self.drop_scopes);
+                self.drop_scopes = merged;
                 if self.body.blocks[self.current_block].terminator.is_none() {
                     self.body.blocks.add_edge(
                         self.current_block,
@@ -1553,7 +1651,9 @@ impl MirLowerer {
                 ));
                 self.lower_block(body);
                 self.loop_stack.pop();
-                self.drop_scopes = saved_drop_scopes;
+                let mut merged = saved_drop_scopes;
+                Self::intersect_drop_scopes(&mut merged, &self.drop_scopes);
+                self.drop_scopes = merged;
                 if self.body.blocks[self.current_block].terminator.is_none() {
                     self.body.blocks.add_edge(
                         self.current_block,
@@ -1655,7 +1755,9 @@ impl MirLowerer {
                 self.lower_block(body);
                 self.loop_stack.pop();
                 self.active_each_vars.pop();
-                self.drop_scopes = saved_drop_scopes;
+                let mut merged = saved_drop_scopes;
+                Self::intersect_drop_scopes(&mut merged, &self.drop_scopes);
+                self.drop_scopes = merged;
                 if self.body.blocks[self.current_block].terminator.is_none() {
                     self.body.blocks.add_edge(
                         self.current_block,
@@ -6123,7 +6225,7 @@ mod tests {
             };
             let body = lowerer.lower_forge(&forge);
             assert_eq!(count_calls(&body, "free"), 1);
-            assert_eq!(count_calls(&body, "__izel_auto_free"), 1);
+            assert_eq!(count_calls(&body, "__izel_auto_free"), 0);
         }
 
         // 5. Nested temporary call drops + compound expressions in resolve_drop_fn_for_binding.

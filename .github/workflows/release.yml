@@ -183,6 +183,7 @@ jobs:
           brew install llvm@17 lld
           echo "LLVM_SYS_170_PREFIX=$(brew --prefix llvm@17)" >> "$GITHUB_ENV"
           echo "$(brew --prefix llvm@17)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
 
       - name: Install LLVM 17 dev libraries (Windows)
         if: runner.os == 'Windows'
@@ -227,8 +228,9 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Build release binaries
-        run: cargo build --release --locked -p izel_driver -p izel_pm
-          cargo build --release --manifest-path crates/izel_rt/Cargo.toml --target-dir target
+        run: |
+          cargo build --release --locked -p izel_driver -p izel_pm
+          cargo build --release --locked --manifest-path crates/izel_rt/Cargo.toml --target-dir target
 
       - name: Smoke-test release binaries (Unix)
         if: runner.os != 'Windows'
@@ -291,7 +293,7 @@ jobs:
           SMOKE_DIR="$(mktemp -d)"
           trap 'rm -rf "$SMOKE_DIR"' EXIT
           tar -C "$SMOKE_DIR" -xzf "dist/${STAGE}.tar.gz"
-          printf 'draw std/collections\ndraw std/str\ndraw std/ui\nforge main() -> int { let v = vec_new(2); let s = concat("ok-", "aot"); let w = ui_window_open(s, 32, 32); ui_window_close(w); vec_free(v); give 0 }\n' > "$SMOKE_DIR/smoke.iz"
+          printf 'draw std/collections\ndraw std/str\ndraw std/ui\nforge main() -> int { let v = vec_new(2); let s = concat("ok-", "aot"); let w = ui_window_open(s, 32, 32); given w < 0 { vec_free(v); give 1 }; ui_window_close(w); vec_free(v); give 0 }\n' > "$SMOKE_DIR/smoke.iz"
           (cd "$SMOKE_DIR" && "./${STAGE}/bin/izelc" smoke.iz --run && "./${STAGE}/bin/izelc" smoke.iz --emit bin -o smoke && ./smoke)
 
       - name: Package release archive (Windows)
@@ -318,7 +320,7 @@ jobs:
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) "dist\$stage.zip.sha256"), "$hash  $stage.zip`n", [System.Text.Encoding]::ASCII)
           $smoke = Join-Path $env:TEMP ("izel-release-smoke-" + [System.Guid]::NewGuid().ToString("N"))
           Expand-Archive -Path "dist\$stage.zip" -DestinationPath $smoke -Force
-          Set-Content -Path (Join-Path $smoke "smoke.iz") -Value "draw std/collections`ndraw std/str`ndraw std/ui`nforge main() -> int { let v = vec_new(2); let s = concat(`"ok-`", `"aot`"); let w = ui_window_open(s, 32, 32); ui_window_close(w); vec_free(v); give 0 }`n"
+          Set-Content -Path (Join-Path $smoke "smoke.iz") -Value "draw std/collections`ndraw std/str`ndraw std/ui`nforge main() -> int { let v = vec_new(2); let s = concat(`"ok-`", `"aot`"); let w = ui_window_open(s, 32, 32); given w < 0 { vec_free(v); give 1 }; ui_window_close(w); vec_free(v); give 0 }`n"
           Push-Location $smoke
           try {
             & ".\$stage\bin\izelc.exe" smoke.iz --run

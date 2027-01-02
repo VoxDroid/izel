@@ -1,7 +1,32 @@
-// Izel v1.0.0 Dogfood App #2: 2D Software Framebuffer UI Calculator (automatic RAII memory management)
+// Izel v1.0.0 Dogfood App #2: 2D Software Framebuffer Calculator (automatic RAII memory management)
+// Note: std/ui.iz ui_window_* provides a cross-platform in-memory software framebuffer + event queue.
+// For native OS Win32/X11 windows, see examples/native_win32_ui_demo.iz and examples/native_x11_ui_demo.iz.
 draw std/io
 draw std/ui
 draw std/str
+
+// Map 4x4 keypad button index (0..15) to digit (0..9) or op code:
+// Row 0: 7(0), 8(1), 9(2), /(3)
+// Row 1: 4(4), 5(5), 6(6), *(7)
+// Row 2: 1(8), 2(9), 3(10), -(11)
+// Row 3: C(12), 0(13), =(14), +(15)
+forge key_digit(idx: int) -> int {
+    given idx == 0 { give 7 }
+    given idx == 1 { give 8 }
+    given idx == 2 { give 9 }
+    given idx == 4 { give 4 }
+    given idx == 5 { give 5 }
+    given idx == 6 { give 6 }
+    given idx == 8 { give 1 }
+    given idx == 9 { give 2 }
+    given idx == 10 { give 3 }
+    given idx == 13 { give 0 }
+    give -1
+}
+
+forge click_button(win: int, row: int, col: int) -> void {
+    let _ = ui_window_push_event(win, 1, 20 + col * 72 + 10, 100 + row * 72 + 10)
+}
 
 forge main() -> int {
     let win = ui_window_open("Izel v1.0.0 Calculator", 320, 420)
@@ -34,16 +59,62 @@ forge main() -> int {
     }
     let _ = ui_window_present(win)
 
-    // Simulate clicking button (row 1, col 2) -> index 6, then compute and redraw display
-    ui_window_push_event(win, 1, 20 + 2 * 72 + 10, 100 + 1 * 72 + 10)
-    let ev = ui_window_poll_event(win)
-    let kind = ui_win_event_kind(ev)
-    let ex = ui_win_event_x(ev)
-    let ey = ui_win_event_y(ev)
-    let hit = ui_hit_button_grid(ex, ey, 20, 100, 60, 60, 12, 4, 4)
+    // Queue realistic keypad sequence: '1' '2' '+' '3' '0' '='
+    click_button(win, 2, 0) // 1
+    click_button(win, 2, 1) // 2
+    click_button(win, 3, 3) // +
+    click_button(win, 2, 2) // 3
+    click_button(win, 3, 1) // 0
+    click_button(win, 3, 2) // =
 
-    let computed = hit * 7
-    let label = str_join2("12 + 30 = ", "", to_str(computed))
+    // Calculator state machine driven by polled UI events
+    let ~acc = 0
+    let ~cur = 0
+    let ~op = 0 // 0=none, 1=add, 2=sub, 3=mul, 4=div
+    let ~done = 0
+    while done == 0 {
+        let ev = ui_window_poll_event(win)
+        let kind = ui_win_event_kind(ev)
+        given kind == 0 {
+            done = 1
+        } else {
+            let ex = ui_win_event_x(ev)
+            let ey = ui_win_event_y(ev)
+            let hit = ui_hit_button_grid(ex, ey, 20, 100, 60, 60, 12, 4, 4)
+            let d = key_digit(hit)
+            given d >= 0 {
+                cur = cur * 10 + d
+            } else given hit == 15 {
+                acc = cur
+                cur = 0
+                op = 1
+            } else given hit == 11 {
+                acc = cur
+                cur = 0
+                op = 2
+            } else given hit == 7 {
+                acc = cur
+                cur = 0
+                op = 3
+            } else given hit == 3 {
+                acc = cur
+                cur = 0
+                op = 4
+            } else given hit == 12 {
+                acc = 0
+                cur = 0
+                op = 0
+            } else given hit == 14 {
+                given op == 1 { cur = acc + cur }
+                else given op == 2 { cur = acc - cur }
+                else given op == 3 { cur = acc * cur }
+                else given op == 4 && cur != 0 { cur = acc / cur }
+                op = 0
+            }
+        }
+    }
+
+    let label = str_join2("12 + 30 = ", "", to_str(cur))
     ui_window_fill_rect(win, 16, 16, 288, 64, panel)
     ui_window_draw_text(win, 28, 38, label, white)
     let frames = ui_window_present(win)
@@ -54,7 +125,7 @@ forge main() -> int {
 
     let summary = str_join2("GUI CALC OK: ", "frames=", to_str(frames))
     println(summary)
-    given frames == 2 && kind == 1 && hit == 6 && computed == 42 && px_bg == bg && px_accent == accent {
+    given frames == 2 && cur == 42 && px_bg == bg && px_accent == accent {
         give 0
     }
     give 1

@@ -277,5 +277,5 @@ Note: this file is a long-range implementation roadmap. For evidence-tracked tes
     - [x] Complete `std::collections` (Vec, HashMap).
     - [x] Implement `flow` / `tide` async runtime.
 - [x] **Ecosystem**:
-    - [x] Self-host the full compiler backend.
+    - [x] Self-host the Stage-3 → Stage-5 fixed-point bootstrap compiler subset (`compiler/izelc.iz`; full Rust Stage-1 parity tracked post-v1.0).
     - [ ] Public package registry integration (local cache & SHA-256 `Izel.lock` v2 implemented; live hosted public registry pending).

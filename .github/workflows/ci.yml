@@ -30,7 +30,7 @@ jobs:
       - name: Install LLVM 17
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends llvm-17-dev clang-17 libpolly-17-dev
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends llvm-17-dev clang-17 lld-17 libpolly-17-dev
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -48,6 +48,14 @@ jobs:
 
       - name: Workspace tests
         run: cargo test --workspace
+
+      - name: Build and verify izel_rt static runtime
+        run: |
+          cargo clippy --locked --manifest-path crates/izel_rt/Cargo.toml --all-targets -- -D warnings
+          cargo build --release --locked --manifest-path crates/izel_rt/Cargo.toml
+          SYMS="$(nm -g --defined-only crates/izel_rt/target/release/libizel_rt.a)"
+          printf "%s\n" "$SYMS" | grep -F "izel_ui_window_open" >/dev/null
+          printf "%s\n" "$SYMS" | grep -F "izel_net_https_request" >/dev/null
 
       - name: WASM playground tests
         run: cargo test --manifest-path tools/playground/wasm/Cargo.toml

@@ -22,7 +22,7 @@ All notable changes to this project will be documented in this file.
 - Added ergonomic owned-value wrappers (`fs_read_text`, `fs_write_text`, `fs_append_text`, `json_get_str`, `json_get_int`, `json_obj_join`, `str_join2`, `str_repeat`) and registered all 24 new symbols in `izel_lsp`.
 
 ### Pillar 4 — Full AOT Runtime Linking (`libizel_rt.a`) & Bundled Linker Packaging
-- Extracted the full C-ABI runtime (`izel_rt`, 106 exported `izel_*` functions + `_iz_*` aliases including `ZoneScheduler`) into a static library (`libizel_rt.a` / `izel_rt.lib`) linked automatically by `izelc --emit bin`, giving AOT binaries full parity with JIT across `std/http`, `std/ui`, `std/fs`, `std/net`, `std/io`, `std/env`, `std/time`, `std/rand`, `std/proc`, `std/sync`, `std/thread`, and `std/str`.
+- Extracted the full C-ABI runtime (`izel_rt`, 116 exported `izel_*` functions + 18 `_iz_*` aliases — 134 C-ABI symbols total, including `ZoneScheduler`) into a static library (`libizel_rt.a` / `izel_rt.lib`) linked automatically by `izelc --emit bin`, giving AOT binaries full parity with JIT across `std/http`, `std/ui`, `std/fs`, `std/net`, `std/io`, `std/env`, `std/time`, `std/rand`, `std/proc`, `std/sync`, `std/thread`, and `std/str`.
 - Added automatic bundled `ld.lld` (Linux), `ld64.lld` (macOS), and `lld-link.exe` (Windows) discovery in `izel_codegen` with Unix `cc -fuse-ld=lld` driver integration and MSVC/`clang` fallback, plus mandatory linker + `libizel_rt` packaging and AOT smoke tests in `release.yml`.
 
 ### Pillar 5 — Zero-Manual-`free()` Dogfood Apps & Stability Freeze

@@ -18,7 +18,7 @@ Starting with **`v0.28.0`**, the core Izel language grammar, type system, effect
 
 ## 2. C-ABI Runtime Versioning (`1.0.0`)
 
-Compiled Izel binaries and JIT modules interact with the Izel C-ABI runtime (`izel_io_*`, `izel_fs_*`, `izel_net_*`, `izel_sync_*`, `izel_thread_*`, `izel_proc_*`, `izel_rt_*`, `izel_args_*`, `izel_env_*`, `izel_time_*`, `izel_rand_*`, and standard LLVM/C symbols).
+Compiled Izel binaries and JIT modules interact with the Izel C-ABI runtime (`izel_io_*`, `izel_fs_*`, `izel_net_*`, `izel_sync_*`, `izel_thread_*`, `izel_proc_*`, `izel_rt_*`, `izel_args_*`, `izel_env_*`, `izel_time_*`, `izel_rand_*`, `izel_ui_*`, and standard LLVM/C symbols).
 
 - Query the compiler's runtime ABI and freeze metadata at any time:
   ```bash
@@ -38,9 +38,9 @@ Compiled Izel binaries and JIT modules interact with the Izel C-ABI runtime (`iz
 | Tier | Target | CI Runner / Build Surface | Verification |
 | :--- | :--- | :--- | :--- |
 | **Tier 1** | `linux-x86_64` | `ubuntu-latest` (LLVM 17) | Full workspace tests, 3-way `-O0`/`-O2`/`-O3` differential gate, fuzz stress gate, release binary smoke test |
-| **Tier 1** | `linux-aarch64` | `ubuntu-24.04-arm` (LLVM 17) | Release binary build + `--version` / `--abi-version` smoke test |
-| **Tier 1** | `macos-aarch64` | `macos-latest` (Homebrew `llvm@17`) | Release binary build + `--version` / `--abi-version` smoke test |
-| **Tier 1** | `windows-x86_64` | `windows-latest` (LLVM 17 MSVC) | Release binary build + `--version` / `--abi-version` smoke test |
+| **Tier 1** | `linux-aarch64` | `ubuntu-24.04-arm` (LLVM 17) | Release binary build + `libizel_rt.a` & `ld.lld` archive + JIT & AOT (`std/collections`, `std/str`, `std/ui`) smoke test |
+| **Tier 1** | `macos-aarch64` | `macos-latest` (Homebrew `llvm@17`) | Release binary build + `libizel_rt.a` & `ld64.lld` archive + JIT & AOT (`std/collections`, `std/str`, `std/ui`) smoke test |
+| **Tier 1** | `windows-x86_64` | `windows-latest` (LLVM 17 MSVC) | Release binary build + `izel_rt.lib` & `lld-link.exe` archive + JIT & AOT (`std/collections`, `std/str`, `std/ui`) smoke test |
 | **Tier 1 (Web)** | `wasm32-unknown-unknown` | `izel_playground` (`tools/playground/wasm`) + `wasm-bindgen` | Browser/Node WASM playground verification across all 30 presets |
 
 ---
@@ -55,3 +55,14 @@ Every release from `v0.28.0` onward must pass:
    - 3-way `-O0` vs `-O2` vs `-O3` differential optimization suite (`test_differential_opt`)
    - C-ABI version contract test (`test_abi_version`)
 3. Full WASM playground build and preset execution gate.
+
+---
+
+## 5. Frozen vs Experimental Surfaces & Known `v1.0.0` Boundaries
+
+To keep the `v1.0.0` contract transparent for production users:
+
+- **HTTPS/TLS (`std/http.iz`)**: `https_request`, `https_get`, and `https_post_json` delegate TLS transport to the host OS `curl` executable (`--proto =https`, `--tlsv1.2`, stdin body piping via `--data-binary @-`, 16 MiB response cap). Running HTTPS requests therefore requires `curl` on `PATH` rather than an in-process TLS library.
+- **2D UI (`std/ui.iz`)**: `ui_window_*` provides a deterministic cross-platform in-memory 2D software framebuffer and event queue (`MAX_UI_WINDOWS = 64`, `MAX_UI_TOTAL_BYTES = 256 MiB`). Creating native OS Win32/X11 windows directly is supported via unmangled `bridge "C"` FFI (see `examples/native_win32_ui_demo.iz` and `examples/native_x11_ui_demo.iz`).
+- **Automatic RAII/Drop**: MIR scope-tracked auto-drop covers allowlisted owned heap-allocating stdlib functions and user-defined `<Shape>_drop` hooks. Raw `alloc`/`zero_alloc` pointers and non-allowlisted FFI allocations still require explicit `free` or lexical `zone` arenas.
+- **Self-Hosted Compiler (`compiler/izelc.iz`)**: The Stage-3 → Stage-4 → Stage-5 fixed-point bootstrap compiler implements the verified bootstrap language subset (untyped `i64` + IEEE-754 `f64` builtins, shapes, arrays, control flow, zones, multi-file linking) and does not yet have full feature parity with the Rust Stage-1 `izelc` type-checker, RAII drop lowering, or `libizel_rt.a`.

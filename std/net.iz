@@ -142,7 +142,7 @@ forge net_free_str(s: str) -> void {
     net_raw_free(s);
 }
 
-// Receives up to `max_bytes` from a UDP socket and returns lowercase hex encoding (binary-safe).
+// Receives up to `max_bytes` from a UDP socket and returns lowercase hex encoding (binary-safe). Automatically released by RAII at scope exit (or explicitly via `net_free_str`).
 forge net_udp_recv_hex(handle: int, max_bytes: int, timeout_ms: int) -> str {
     give net_raw_udp_recv_hex(handle, max_bytes, timeout_ms);
 }

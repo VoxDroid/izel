@@ -225,6 +225,21 @@ if [[ -d "${STAGE_DIR}/std" ]]; then
     fi
 fi
 
+if [[ -d "${STAGE_DIR}/lib" ]]; then
+    mkdir -p "${INSTALL_DIR}/lib"
+    for lib_file in "${STAGE_DIR}/lib/"*; do
+        if [[ -f "${lib_file}" ]]; then
+            cp -f "${lib_file}" "${INSTALL_DIR}/lib/"
+        fi
+    done
+fi
+
+for opt_bin in ld.lld ld64.lld; do
+    if [[ -f "${STAGE_DIR}/bin/${opt_bin}" ]]; then
+        install -m 755 "${STAGE_DIR}/bin/${opt_bin}" "${INSTALL_DIR}/bin/${opt_bin}"
+    fi
+done
+
 for bin_name in izelc izel; do
     bin_src=""
     if [[ -f "${STAGE_DIR}/bin/${bin_name}" ]]; then

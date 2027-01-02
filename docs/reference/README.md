@@ -1,4 +1,4 @@
-# Izel API & Toolchain Reference (`v0.113.0`)
+# Izel API & Toolchain Reference (`v1.0.0`)
 
 This directory is the canonical landing page for the Izel compiler, toolchain, and standard library reference.
 

@@ -26,6 +26,8 @@ class Izel < Formula
   def install
     bin.install "bin/izelc", "bin/izel"
     bin.install "bin/ld.lld" if File.exist?("bin/ld.lld")
+    bin.install "bin/ld64.lld" if File.exist?("bin/ld64.lld")
+    lib.install "lib/libizel_rt.a" if File.exist?("lib/libizel_rt.a")
     (prefix/"std").install Dir["std/*"] if Dir.exist?("std")
   end
 

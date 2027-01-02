@@ -1,8 +1,8 @@
-# 11. Self-Hosting Bootstrap & Live Benchmarks (`v0.116.0`)
+# 11. Self-Hosting Bootstrap & Live Benchmarks (`v1.0.0`)
 
 ## Stage-3 Self-Hosted Compiler Fixed Point
 
-Izel compiles itself through a verified Stage-3 → Stage-4 → Stage-5 bootstrap pipeline (`compiler/izelc.iz`, `compiler/lexer.iz`, `compiler/parser.iz`), verified by SHA-256 checksums in `tools/bootstrap/bootstrap_sources.sha256` (`Stage-3 == Stage-4 == Stage-5` LLVM IR SHA-256 `76fcadbfdf981d8e6157ecfa4815aff976636ad394579fad1070730ae2b8eb50`; `stage3_suite.sh` 60/60 PASS) and gated on every pull request in GitHub Actions CI alongside a literal **100.00% nightly function/branch/line/region coverage gate** (`41,114 R / 2,456 F / 39,951 L / 8,996 B`, 0 missed across all 58 files).
+Izel compiles itself through a verified Stage-3 → Stage-4 → Stage-5 bootstrap pipeline (`compiler/izelc.iz`; `compiler/lexer.iz` and `compiler/parser.iz` are standalone demos), verified by SHA-256 checksum in `tools/bootstrap/bootstrap_sources.sha256` (`Stage-3 == Stage-4 == Stage-5` bit-for-bit LLVM IR fixed point; `stage3_suite.sh` 60/60 PASS). Note: `compiler/izelc.iz` targets the verified Stage-3 bootstrap subset rather than full parity with Rust Stage-1 `izelc` and gated on every pull request in GitHub Actions CI alongside a literal **100.00% nightly function/branch/line/region coverage gate** (`41,114 R / 2,456 F / 39,951 L / 8,996 B`, 0 missed across all 58 files).
 
 ```bash
 sha256sum -c tools/bootstrap/bootstrap_sources.sha256

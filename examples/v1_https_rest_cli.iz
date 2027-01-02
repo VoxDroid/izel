@@ -9,8 +9,15 @@ forge main() -> int {
     let url = env_get_or("IZEL_DEMO_URL", "")
     given len(url) > 0 {
         let resp = https_get(url)
-        println(resp)
-        give 0
+        let code = http_status_code(resp)
+        let body = http_body(resp)
+        let svc = json_get_str_or(body, "service", "unknown")
+        let banner = str_join2("REST LIVE OK: ", "", svc)
+        println(banner)
+        given code >= 200 && code < 300 && len(body) > 0 {
+            give 0
+        }
+        give 1
     }
     // Offline self-test: parse a realistic REST API JSON payload with automatic RAII cleanup
     let payload = json_obj_wrap(json_obj_join(

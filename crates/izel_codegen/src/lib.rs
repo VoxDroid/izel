@@ -10243,6 +10243,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             }
             cmd.arg(format!("/OUT:{}", out_path.display()));
         } else {
+            #[cfg(not(target_os = "macos"))]
             if let Some(ref lld_path) = fuse_ld {
                 if let Some(parent) = std::path::Path::new(lld_path)
                     .parent()
@@ -10252,6 +10253,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 }
                 cmd.arg("-fuse-ld=lld");
             }
+            #[cfg(target_os = "macos")]
+            let _ = &fuse_ld;
             cmd.arg(obj_path);
             if let Some(ref rt) = rt_lib {
                 cmd.arg(rt);
@@ -10265,6 +10268,15 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             cmd.arg("-lpthread").arg("-ldl").arg("-lm");
             #[cfg(all(unix, not(target_os = "linux")))]
             cmd.arg("-lpthread").arg("-lm");
+            #[cfg(windows)]
+            if rt_lib.is_some() {
+                cmd.arg("-lws2_32")
+                    .arg("-luserenv")
+                    .arg("-lbcrypt")
+                    .arg("-lntdll")
+                    .arg("-ladvapi32");
+            }
+            #[cfg(not(target_os = "macos"))]
             if strip {
                 cmd.arg("-s");
             }

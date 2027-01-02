@@ -1,4 +1,4 @@
-# The Izel Programming Language Book (`v0.114.0`)
+# The Izel Programming Language Book (`v1.0.0`)
 
 Welcome to the official guide to **Izel** — a systems programming language featuring zero-cost proof-carrying witnesses (`Witness<T>`), lexical algebraic effects (`! Effect`), deterministic zone arenas (`zone`), dual shapes (`dual`), and a Stage-3 self-hosted LLVM 17 compiler.
 

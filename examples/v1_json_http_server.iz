@@ -1,4 +1,4 @@
-// Izel v1.0.0 Dogfood App #3: JSON HTTP Server + Loopback Client (automatic RAII memory management)
+// Izel v1.0.0 Dogfood App #3: JSON HTTP Server + Multi-Request Loopback Client (automatic RAII)
 draw std/io
 draw std/net
 draw std/http
@@ -12,32 +12,53 @@ forge main() -> int {
         give 1
     }
     let port = net_tcp_local_port(srv)
-    let client = net_tcp_connect_port("127.0.0.1", port, 2000)
-    let peer = net_tcp_accept(srv, 2000)
-    given client <= 0 || peer <= 0 {
-        net_tcp_close(srv)
-        give 1
+    let ~handled = 0
+    let ~req_idx = 0
+
+    while req_idx < 2 {
+        let client = net_tcp_connect_port("127.0.0.1", port, 2000)
+        let peer = net_tcp_accept(srv, 2000)
+        given client <= 0 || peer <= 0 {
+            net_tcp_close(srv)
+            give 1
+        }
+        let req_payload = given req_idx == 0 {
+            "GET /api/status HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        } else {
+            "GET /api/health HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        }
+        net_tcp_write(client, req_payload)
+        let raw_req = net_tcp_read(peer, 1024, 2000)
+
+        given starts_with(raw_req, "GET /api/status ") {
+            let body = json_obj_wrap(json_obj_join(
+                json_kv_str("engine", "izel-1.0"),
+                json_kv_int("ok", 1)
+            ))
+            http_json_response(peer, 200, body)
+        } else given starts_with(raw_req, "GET /api/health ") {
+            let body = json_obj_wrap(json_kv_str("status", "healthy"))
+            http_json_response(peer, 200, body)
+        } else {
+            let body = json_obj_wrap(json_kv_str("error", "not_found"))
+            http_json_response(peer, 404, body)
+        }
+
+        let raw_resp = net_tcp_read(client, 2048, 2000)
+        net_tcp_close(peer)
+        net_tcp_close(client)
+
+        given req_idx == 0 && contains(raw_resp, "200 OK") && contains(raw_resp, "\"engine\":\"izel-1.0\"") {
+            handled += 1
+        } else given req_idx == 1 && contains(raw_resp, "200 OK") && contains(raw_resp, "\"status\":\"healthy\"") {
+            handled += 1
+        }
+        req_idx += 1
     }
 
-    net_tcp_write(client, "GET /api/status HTTP/1.1\r\nHost: localhost\r\n\r\n")
-    let raw_req = net_tcp_read(peer, 1024, 2000)
-    let has_route = contains(raw_req, "/api/status")
-
-    let body = json_obj_wrap(json_obj_join(
-        json_kv_str("engine", "izel-1.0"),
-        json_kv_int("ok", 1)
-    ))
-    http_json_response(peer, 200, body)
-    let raw_resp = net_tcp_read(client, 2048, 2000)
-
-    net_tcp_close(peer)
-    net_tcp_close(client)
     net_tcp_close(srv)
-
-    let ok_200 = contains(raw_resp, "200 OK")
-    let ok_json = contains(raw_resp, "\"engine\":\"izel-1.0\"")
     println("JSON HTTP SERVER OK")
-    given has_route && ok_200 && ok_json {
+    given handled == 2 {
         give 0
     }
     give 1

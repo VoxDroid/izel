@@ -1964,6 +1964,7 @@ fn parse_http_url(url: &str) -> Option<(String, u16, String)> {
     let authority = &rest[..split_idx];
     let after = &rest[split_idx..];
     if authority.is_empty()
+        || !authority.is_ascii()
         || authority.contains(' ')
         || authority.contains('@')
         || authority.contains('\\')
@@ -1981,7 +1982,7 @@ fn parse_http_url(url: &str) -> Option<(String, u16, String)> {
     let (host, port) = if let Some(after_open) = authority.strip_prefix('[') {
         let close_idx = after_open.find(']')?;
         let ipv6_inner = &after_open[..close_idx];
-        if ipv6_inner.is_empty() {
+        if ipv6_inner.parse::<std::net::Ipv6Addr>().is_err() {
             return None;
         }
         let tail = &after_open[close_idx + 1..];
@@ -1989,13 +1990,23 @@ fn parse_http_url(url: &str) -> Option<(String, u16, String)> {
             80u16
         } else {
             let p_str = tail.strip_prefix(':')?;
+            if !p_str.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
             p_str.parse::<u16>().ok()?
         };
         (format!("[{ipv6_inner}]"), port)
     } else {
+        if authority.contains(']') {
+            return None;
+        }
         match authority.rfind(':') {
             Some(idx) => {
-                let p = authority[idx + 1..].parse::<u16>().ok()?;
+                let p_str = &authority[idx + 1..];
+                if !p_str.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                let p = p_str.parse::<u16>().ok()?;
                 (authority[..idx].to_string(), p)
             }
             None => (authority.to_string(), 80u16),
@@ -2108,10 +2119,15 @@ fn https_os_tls_request(
         .stderr(std::process::Stdio::null());
     cmd.arg("--").arg(url);
     let mut child = cmd.spawn().ok()?;
-    if !body.is_empty() {
+    let writer = if !body.is_empty() {
         let mut stdin = child.stdin.take().expect("piped stdin");
-        let _ = stdin.write_all(body.as_bytes());
-    }
+        let payload = body.as_bytes().to_vec();
+        Some(std::thread::spawn(move || {
+            let _ = stdin.write_all(&payload);
+        }))
+    } else {
+        None
+    };
     let mut buf = Vec::new();
     let stdout = child.stdout.take().expect("piped stdout");
     let _ = stdout
@@ -2120,7 +2136,13 @@ fn https_os_tls_request(
     if buf.len() > MAX_HTTP_RESPONSE_BYTES {
         let _ = child.kill();
         let _ = child.wait();
+        if let Some(h) = writer {
+            let _ = h.join();
+        }
         return None;
+    }
+    if let Some(h) = writer {
+        let _ = h.join();
     }
     if !child.wait().is_ok_and(|s| s.success()) {
         return None;
@@ -4545,9 +4567,26 @@ mod v0292_sys_runtime_tests {
             std::fs::set_permissions(&ovf_script, std::fs::Permissions::from_mode(0o755)).unwrap();
             std::env::set_var("IZEL_HTTPS_TOOL", &ovf_script);
             assert!(https_os_tls_request("GET", "https://127.0.0.1/big", "", "", 2000).is_none());
+            assert!(https_os_tls_request(
+                "POST",
+                "https://127.0.0.1/big",
+                "payload-body",
+                "text/plain",
+                2000
+            )
+            .is_none());
             std::env::remove_var("IZEL_HTTPS_TOOL");
             let _ = std::fs::remove_file(&ovf_script);
         }
+        // Fix Wave #3: invalid handle with empty rect must return -1 before short-circuit
+        assert_eq!(izel_ui_window_fill_rect(999999, 0, 0, 0, 0, 0), -1);
+        assert_eq!(izel_ui_window_fill_rect(999999, 0, 0, -5, 10, 0), -1);
+        // Fix Wave #3: hardened parse_http_url checks (IPv6, stray ']', non-digit port, non-ASCII)
+        assert!(parse_http_url("http://[not-ipv6]/").is_none());
+        assert!(parse_http_url("http://[::1]:+80/").is_none());
+        assert!(parse_http_url("http://foo]bar/").is_none());
+        assert!(parse_http_url("http://example.com:+80/").is_none());
+        assert!(parse_http_url("http://h\u{00e9}llo.com/").is_none());
         for bw in big_wins {
             assert_eq!(izel_ui_window_close(bw), 0);
         }
