@@ -1945,6 +1945,14 @@ fn parse_http_url(url: &str) -> Option<(String, u16, String)> {
     Some((host, port, path))
 }
 
+fn format_http_host_header(host: &str, port: u16) -> String {
+    if port == 80 {
+        host.to_string()
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
 fn http_plaintext_request(
     method: &str,
     url: &str,
@@ -1967,11 +1975,7 @@ fn http_plaintext_request(
     let mut stream = TcpStream::connect_timeout(&sock_addr, timeout).ok()?;
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
-    let host_header = if port == 80 {
-        host.clone()
-    } else {
-        format!("{host}:{port}")
-    };
+    let host_header = format_http_host_header(&host, port);
     let mut req = format!(
         "{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: izel/1.0\r\nConnection: close\r\n"
     );
@@ -4307,6 +4311,54 @@ mod v0292_sys_runtime_tests {
         assert_eq!(izel_ui_window_open(c_title.as_ptr(), 8, 8), -1);
         for w in wins {
             assert_eq!(izel_ui_window_close(w), 0);
+        }
+
+        // Cover parse_http_url IPv6 error branches, port 80 host header, fallback glyph,
+        // read timeout error propagation, MAX_UI_TOTAL_BYTES cap, and next_id wrap/collision.
+        assert!(parse_http_url("http://[::1/path").is_none());
+        assert!(parse_http_url("http://[::1]abc/path").is_none());
+        assert!(parse_http_url("http://[::1]:notaport/path").is_none());
+        assert!(parse_http_url("http://[]/path").is_none());
+        assert_eq!(format_http_host_header("example.com", 80), "example.com");
+        assert_eq!(
+            format_http_host_header("example.com", 8080),
+            "example.com:8080"
+        );
+        assert_eq!(glyph_5x7(0x01), [0x1F, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x1F]);
+        if let Ok(stall_listener) = std::net::TcpListener::bind("127.0.0.1:0") {
+            let stall_port = stall_listener.local_addr().unwrap().port();
+            let stall_t = std::thread::spawn(move || {
+                if let Ok((_sock, _)) = stall_listener.accept() {
+                    std::thread::sleep(std::time::Duration::from_millis(80));
+                }
+            });
+            assert!(http_plaintext_request(
+                "GET",
+                &format!("http://127.0.0.1:{stall_port}/stall"),
+                "",
+                "",
+                15
+            )
+            .is_none());
+            let _ = stall_t.join();
+        }
+        let mut big_wins = Vec::new();
+        for _ in 0..4 {
+            let bw = izel_ui_window_open(c_title.as_ptr(), 4096, 4096);
+            assert!(bw > 0);
+            big_wins.push(bw);
+        }
+        assert_eq!(izel_ui_window_open(c_title.as_ptr(), 4096, 4096), -1);
+        {
+            let mut reg = lock_ui();
+            reg.next_id = i32::MAX;
+        }
+        assert_eq!(izel_ui_window_close(big_wins.pop().unwrap()), 0);
+        let w_wrap = izel_ui_window_open(c_title.as_ptr(), 8, 8);
+        assert!(w_wrap > 0);
+        assert_eq!(izel_ui_window_close(w_wrap), 0);
+        for bw in big_wins {
+            assert_eq!(izel_ui_window_close(bw), 0);
         }
     }
 }

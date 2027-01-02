@@ -1503,6 +1503,57 @@ fn test_v100_track_a_raii_soundness_and_coverage() {
             span: sp,
         };
         let b_cov = lowerer.lower_forge(&f_cov);
+        let mut l2 = MirLowerer::new();
+        let f_cov2 = HirForge {
+            name: "track_a_cov_none_branches".to_string(),
+            def_id: DefId(91520),
+            params: vec![],
+            ret_type: i32_ty.clone(),
+            body: Some(HirBlock {
+                stmts: vec![
+                    HirStmt::Let {
+                        name: "g_empty".to_string(),
+                        def_id: DefId(91521),
+                        ty: void_ty.clone(),
+                        init: Some(HirExpr::Given {
+                            cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
+                            then_block: HirBlock {
+                                stmts: vec![],
+                                expr: None,
+                                span: sp,
+                            },
+                            else_expr: None,
+                            ty: void_ty.clone(),
+                        }),
+                        span: sp,
+                    },
+                    HirStmt::Let {
+                        name: "br_none".to_string(),
+                        def_id: DefId(91522),
+                        ty: i32_ty.clone(),
+                        init: Some(HirExpr::Branch {
+                            target: Box::new(HirExpr::Literal(Literal::Int(0))),
+                            arms: vec![HirArm {
+                                pattern: Pattern::Wildcard,
+                                bindings: vec![],
+                                guard: None,
+                                body: HirExpr::Literal(Literal::Int(42)),
+                            }],
+                            ty: i32_ty.clone(),
+                        }),
+                        span: sp,
+                    },
+                ],
+                expr: Some(Box::new(HirExpr::Literal(Literal::Int(0)))),
+                span: sp,
+            }),
+            requires: vec![],
+            ensures: vec![],
+            attributes: vec![],
+            name_span: sp,
+            span: sp,
+        };
+        let _ = l2.lower_forge(&f_cov2);
         assert_eq!(count_calls(&b_cov, "__izel_auto_free"), 2);
     }
 }

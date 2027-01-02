@@ -3027,6 +3027,66 @@ forge main() -> int {
         stdout.contains("Guard_drop called"),
         "expected Guard_drop called in stdout: {stdout}"
     );
+
+    // Cover nested ward drop-hook collection + invalid <Shape>_drop rejection + non-test https path.
+    let src_ward = r#"
+draw std/io
+draw std/http
+
+ward nested_drop {
+    shape Inner {
+        v: int
+    }
+    forge Inner_drop(x: Inner) -> void {
+        println("Inner_drop called")
+    }
+}
+
+shape BadDrop {
+    v: int
+}
+forge BadDrop_drop(a: int, b: int) -> int {
+    give a + b
+}
+
+forge main() -> int {
+    let b = BadDrop { v: 1 }
+    let _ = BadDrop_drop(b.v, 2)
+    let _ = https_request("GET", "https://127.0.0.1:1/closed", "", "", 50)
+    println("WARD_AND_HTTPS_OK")
+    give 0
+}
+"#;
+    let dir_w = std::env::temp_dir().join(format!(
+        "izel_v100_ward_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir_w).unwrap();
+    let file_w = dir_w.join("ward_https.iz");
+    std::fs::write(&file_w, src_ward).unwrap();
+    let out_w = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&file_w)
+        .arg("--run")
+        .env(
+            "IZEL_STD_PATH",
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        )
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir_w);
+    let stdout_w = String::from_utf8_lossy(&out_w.stdout);
+    let stderr_w = String::from_utf8_lossy(&out_w.stderr);
+    assert!(
+        out_w.status.success(),
+        "ward/https failed: stdout={stdout_w} stderr={stderr_w}"
+    );
+    assert!(
+        stdout_w.contains("WARD_AND_HTTPS_OK"),
+        "stdout_w={stdout_w}"
+    );
 }
 
 #[test]

@@ -11315,7 +11315,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .arg(format!("/OUT:{}", out_path.display()));
         } else {
             if let Some(ref lld_path) = fuse_ld {
-                cmd.arg(format!("-fuse-ld={lld_path}"));
+                if let Some(parent) = std::path::Path::new(lld_path).parent() {
+                    if !parent.as_os_str().is_empty() {
+                        cmd.arg("-B").arg(parent);
+                    }
+                }
+                cmd.arg("-fuse-ld=lld");
             }
             cmd.arg(obj_path).arg("-o").arg(out_path);
             #[cfg(target_os = "linux")]
@@ -21348,6 +21353,12 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("not found on PATH"));
+        #[cfg(not(windows))]
+        {
+            let ld_lld_path = tmp.join("ld.lld");
+            std::env::set_var("IZEL_CC", ld_lld_path.to_string_lossy().as_ref());
+            let _ = Codegen::link_executable(&tmp.join("a.o"), &tmp.join("a.out"), false);
+        }
 
         let _ = std::fs::remove_dir_all(&tmp);
         if let Some(v) = prev {
