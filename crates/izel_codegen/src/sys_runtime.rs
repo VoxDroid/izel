@@ -4490,6 +4490,7 @@ mod v0292_sys_runtime_tests {
         assert!(parse_http_url("http://user@127.0.0.1/").is_none());
         assert!(parse_http_url("http://127.0.0.1\\evil/").is_none());
         assert!(parse_http_url("http://127.0.0.1:0/").is_none());
+        assert!(http_plaintext_request("GET", "http://999.999.999.999:80/", "", "", 50).is_none());
         // Exercise draw_text i32::MAX overflow guard
         let w_ovf = izel_ui_window_open(c_title.as_ptr(), 8, 8);
         assert!(w_ovf > 0);
