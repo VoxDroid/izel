@@ -1987,11 +1987,14 @@ fn http_plaintext_request(
     }
     req.push_str("\r\n");
     req.push_str(body);
-    stream.write_all(req.as_bytes()).ok()?;
     let mut buf = Vec::new();
     stream
-        .take(MAX_HTTP_RESPONSE_BYTES as u64)
-        .read_to_end(&mut buf)
+        .write_all(req.as_bytes())
+        .and_then(|()| {
+            stream
+                .take(MAX_HTTP_RESPONSE_BYTES as u64)
+                .read_to_end(&mut buf)
+        })
         .ok()?;
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
