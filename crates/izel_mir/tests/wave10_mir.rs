@@ -1556,4 +1556,144 @@ fn test_v100_track_a_raii_soundness_and_coverage() {
         let _ = l2.lower_forge(&f_cov2);
         assert_eq!(count_calls(&b_cov, "__izel_auto_free"), 2);
     }
+
+    // 6. Close remaining 5 branches (L525 F, L537 F, L1084 F, L1151 F, L1176 idx!=0)
+    {
+        let mut lowerer = MirLowerer::new();
+        let res_adt = DefId(91601);
+        let other_adt = DefId(91602);
+        lowerer.register_drop_hook(res_adt, "Res_drop".to_string());
+        let a_def = DefId(91610);
+        let b_def = DefId(91611);
+        let o_def = DefId(91612);
+        let f_edge = HirForge {
+            name: "track_a_five_edges".to_string(),
+            def_id: DefId(91620),
+            params: vec![],
+            ret_type: void_ty.clone(),
+            body: Some(HirBlock {
+                stmts: vec![
+                    HirStmt::Let {
+                        name: "a".to_string(),
+                        def_id: a_def,
+                        ty: i32_ty.clone(),
+                        init: Some(HirExpr::Literal(Literal::Int(1))),
+                        span: sp,
+                    },
+                    HirStmt::Let {
+                        name: "b".to_string(),
+                        def_id: b_def,
+                        ty: i32_ty.clone(),
+                        init: Some(HirExpr::Literal(Literal::Int(2))),
+                        span: sp,
+                    },
+                    // L525 F: assign Ident with src_def_id != def_id
+                    HirStmt::Assign {
+                        def_id: a_def,
+                        expr: HirExpr::Ident("b".to_string(), b_def, i32_ty.clone(), sp),
+                        span: sp,
+                    },
+                    // L537 F: assign vec_push_grow(b, 1) where arg0 != a_def
+                    HirStmt::Assign {
+                        def_id: a_def,
+                        expr: HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "vec_push_grow".to_string(),
+                                DefId(91690),
+                                Type::Error,
+                                sp,
+                            )),
+                            vec![
+                                HirExpr::Ident("b".to_string(), b_def, i32_ty.clone(), sp),
+                                HirExpr::Literal(Literal::Int(1)),
+                            ],
+                            vec![],
+                            i32_ty.clone(),
+                        ),
+                        span: sp,
+                    },
+                    // L1084 F: call with non-allocating Call argument
+                    HirStmt::Expr(HirExpr::Call(
+                        Box::new(HirExpr::Ident(
+                            "sink".to_string(),
+                            DefId(91691),
+                            Type::Error,
+                            sp,
+                        )),
+                        vec![HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "plain_fn".to_string(),
+                                DefId(91692),
+                                Type::Error,
+                                sp,
+                            )),
+                            vec![],
+                            vec![],
+                            i32_ty.clone(),
+                        )],
+                        vec![],
+                        void_ty.clone(),
+                    )),
+                    // L1151 F: call registered drop hook Res_drop with mismatched Adt(other_adt)
+                    HirStmt::Let {
+                        name: "o".to_string(),
+                        def_id: o_def,
+                        ty: Type::Adt(other_adt),
+                        init: Some(HirExpr::Literal(Literal::Int(0))),
+                        span: sp,
+                    },
+                    HirStmt::Expr(HirExpr::Call(
+                        Box::new(HirExpr::Ident(
+                            "Res_drop".to_string(),
+                            DefId(91693),
+                            Type::Error,
+                            sp,
+                        )),
+                        vec![HirExpr::Ident(
+                            "o".to_string(),
+                            o_def,
+                            Type::Adt(other_adt),
+                            sp,
+                        )],
+                        vec![],
+                        void_ty.clone(),
+                    )),
+                    // L1176 idx != 0: vec_push_grow(b, vec_new()) with temp alloc at idx 1
+                    HirStmt::Expr(HirExpr::Call(
+                        Box::new(HirExpr::Ident(
+                            "vec_push_grow".to_string(),
+                            DefId(91690),
+                            Type::Error,
+                            sp,
+                        )),
+                        vec![
+                            HirExpr::Ident("b".to_string(), b_def, i32_ty.clone(), sp),
+                            HirExpr::Call(
+                                Box::new(HirExpr::Ident(
+                                    "vec_new".to_string(),
+                                    DefId(91694),
+                                    Type::Error,
+                                    sp,
+                                )),
+                                vec![HirExpr::Literal(Literal::Int(2))],
+                                vec![],
+                                ptr_ty.clone(),
+                            ),
+                        ],
+                        vec![],
+                        ptr_ty.clone(),
+                    )),
+                ],
+                expr: None,
+                span: sp,
+            }),
+            requires: vec![],
+            ensures: vec![],
+            attributes: vec![],
+            name_span: sp,
+            span: sp,
+        };
+        let b_edge = lowerer.lower_forge(&f_edge);
+        assert!(count_calls(&b_edge, "__izel_auto_free") >= 1);
+    }
 }

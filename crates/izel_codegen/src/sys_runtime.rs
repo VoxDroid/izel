@@ -1939,7 +1939,7 @@ fn parse_http_url(url: &str) -> Option<(String, u16, String)> {
             None => (authority.to_string(), 80u16),
         }
     };
-    if host.is_empty() || host == "[]" || has_http_ctl_or_nul(&host) || has_http_ctl_or_nul(&path) {
+    if host.is_empty() {
         return None;
     }
     Some((host, port, path))
@@ -4319,6 +4319,29 @@ mod v0292_sys_runtime_tests {
         assert!(parse_http_url("http://[::1]abc/path").is_none());
         assert!(parse_http_url("http://[::1]:notaport/path").is_none());
         assert!(parse_http_url("http://[]/path").is_none());
+        assert!(parse_http_url("http://host\r\n/").is_none());
+        assert!(parse_http_url("http").is_none());
+        let bad_u_ctl = CString::new("http://127.0.0.1/\r\n").unwrap();
+        let bad_ct_ctl = CString::new("text/plain\r\n").unwrap();
+        let ok_u = CString::new("http://127.0.0.1/").unwrap();
+        let ok_m = CString::new("GET").unwrap();
+        let empty_c = CString::new("").unwrap();
+        let p_bad_u = izel_net_https_request(
+            ok_m.as_ptr(),
+            bad_u_ctl.as_ptr(),
+            empty_c.as_ptr(),
+            empty_c.as_ptr(),
+            500,
+        );
+        assert_eq!(c_ptr_to_string(p_bad_u).as_deref(), Some(""));
+        let p_bad_ct = izel_net_https_request(
+            ok_m.as_ptr(),
+            ok_u.as_ptr(),
+            empty_c.as_ptr(),
+            bad_ct_ctl.as_ptr(),
+            500,
+        );
+        assert_eq!(c_ptr_to_string(p_bad_ct).as_deref(), Some(""));
         assert_eq!(format_http_host_header("example.com", 80), "example.com");
         assert_eq!(
             format_http_host_header("example.com", 8080),
@@ -4356,6 +4379,13 @@ mod v0292_sys_runtime_tests {
         assert_eq!(izel_ui_window_close(big_wins.pop().unwrap()), 0);
         let w_wrap = izel_ui_window_open(c_title.as_ptr(), 8, 8);
         assert!(w_wrap > 0);
+        {
+            let mut reg = lock_ui();
+            reg.next_id = w_wrap - 1;
+        }
+        let w_collide = izel_ui_window_open(c_title.as_ptr(), 8, 8);
+        assert!(w_collide > 0 && w_collide != w_wrap);
+        assert_eq!(izel_ui_window_close(w_collide), 0);
         assert_eq!(izel_ui_window_close(w_wrap), 0);
         for bw in big_wins {
             assert_eq!(izel_ui_window_close(bw), 0);

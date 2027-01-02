@@ -3049,6 +3049,20 @@ forge BadDrop_drop(a: int, b: int) -> int {
     give a + b
 }
 
+shape WrongParamDrop {
+    v: int
+}
+forge WrongParamDrop_drop(o: BadDrop) -> void {
+    let _ = o.v
+}
+
+shape RetDrop {
+    v: int
+}
+forge RetDrop_drop(r: RetDrop) -> int {
+    give r.v
+}
+
 forge main() -> int {
     let b = BadDrop { v: 1 }
     let _ = BadDrop_drop(b.v, 2)

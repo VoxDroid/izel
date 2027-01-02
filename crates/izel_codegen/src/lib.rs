@@ -11315,10 +11315,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .arg(format!("/OUT:{}", out_path.display()));
         } else {
             if let Some(ref lld_path) = fuse_ld {
-                if let Some(parent) = std::path::Path::new(lld_path).parent() {
-                    if !parent.as_os_str().is_empty() {
-                        cmd.arg("-B").arg(parent);
-                    }
+                if let Some(parent) = std::path::Path::new(lld_path)
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                {
+                    cmd.arg("-B").arg(parent);
                 }
                 cmd.arg("-fuse-ld=lld");
             }
@@ -21357,6 +21358,9 @@ mod tests {
         {
             let ld_lld_path = tmp.join("ld.lld");
             std::env::set_var("IZEL_CC", ld_lld_path.to_string_lossy().as_ref());
+            let _ = Codegen::link_executable(&tmp.join("a.o"), &tmp.join("a.out"), false);
+            // Bare ld.lld (no parent directory) exercises the None filter branch
+            std::env::set_var("IZEL_CC", "ld.lld");
             let _ = Codegen::link_executable(&tmp.join("a.o"), &tmp.join("a.out"), false);
         }
 
