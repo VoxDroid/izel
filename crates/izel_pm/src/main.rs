@@ -2227,21 +2227,37 @@ fn check_izel_project(locked: bool) -> Result<(), String> {
 }
 
 fn sync_izel_lockfile() -> Result<(), String> {
-    let manifest =
+    let raw =
         fs::read_to_string("Izel.toml").map_err(|e| format!("failed to read Izel.toml: {e}"))?;
-    if !manifest.contains("[package]") {
-        return Err("invalid Izel.toml: missing [package] section".to_string());
+    let manifest = izel_pm::manifest::parse_manifest(&raw)?;
+    if manifest.package.name.trim().is_empty() {
+        return Err("invalid Izel.toml: package.name must not be empty".to_string());
     }
-    Ok(())
+    lock_izel_project(false)
 }
 
 fn validate_izel_publish_dry_run() -> Result<(), String> {
-    sync_izel_lockfile()?;
+    let raw =
+        fs::read_to_string("Izel.toml").map_err(|e| format!("failed to read Izel.toml: {e}"))?;
+    let manifest = izel_pm::manifest::parse_manifest(&raw)?;
+    if manifest.package.name.trim().is_empty() {
+        return Err("invalid Izel.toml: package.name must not be empty".to_string());
+    }
+    let ver_parts: Vec<&str> = manifest.package.version.trim().split('.').collect();
+    if ver_parts.len() != 3 || ver_parts.iter().any(|p| p.parse::<u64>().is_err()) {
+        return Err(format!(
+            "invalid Izel.toml: package.version '{}' must be a valid MAJOR.MINOR.PATCH semver",
+            manifest.package.version
+        ));
+    }
     let _entry = resolve_izel_entry_source()?;
+    let cwd = Path::new(".");
+    let cache = project_cache_dir(cwd);
+    let _lock = izel_pm::lockfile::generate_lockfile(cwd, cache.as_deref())?;
     Ok(())
 }
 
-fn test_izel_project(filter: Option<&str>) -> Result<(), String> {
+fn test_izel_project(filter: Option<&str>, threads: Option<usize>) -> Result<(), String> {
     let mut files = collect_iz_sources(Path::new("tests"));
     let src_files = collect_iz_sources(Path::new("src"));
     files.extend(src_files);
@@ -2249,6 +2265,26 @@ fn test_izel_project(filter: Option<&str>) -> Result<(), String> {
         if let Ok(entry) = resolve_izel_entry_source() {
             files.push(entry);
         }
+    }
+    let worker_count = threads.unwrap_or(1);
+    if worker_count > 1 && files.len() > 1 {
+        let filter_owned = filter.map(|f| f.to_string());
+        for chunk in files.chunks(worker_count) {
+            let mut handles = Vec::with_capacity(chunk.len());
+            for file in chunk {
+                let s = file.to_string_lossy().to_string();
+                let mut args = vec![s, "--test".to_string()];
+                if let Some(ref f) = filter_owned {
+                    args.push("--test-filter".to_string());
+                    args.push(f.clone());
+                }
+                handles.push(std::thread::spawn(move || run_izelc(&args)));
+            }
+            for h in handles {
+                h.join().expect("test worker thread panicked")?;
+            }
+        }
+        return Ok(());
     }
     for file in files {
         let s = file.to_string_lossy().to_string();
@@ -2454,8 +2490,7 @@ fn execute_command(command: Command) -> Result<(), String> {
         }
         Command::Test { filter, threads } => {
             if detect_project_layout() == ProjectLayout::Izel {
-                let _ = threads;
-                test_izel_project(filter.as_deref())?;
+                test_izel_project(filter.as_deref(), threads)?;
             } else {
                 let mut args = vec!["test".to_string()];
                 args.extend(filter);
@@ -3894,7 +3929,7 @@ foo = "1.0"
             std::env::set_var("PATH", "/nonexistent_w11_path");
         }
         assert!(super::run_izel_with_args(&[]).is_err());
-        assert!(super::test_izel_project(None).is_err());
+        assert!(super::test_izel_project(None, None).is_err());
         assert!(super::bench_izel_project(None, None, None, false).is_err());
         assert!(super::execute_command(super::Command::Build {
             release: false,
@@ -4149,7 +4184,7 @@ exit 1
         }
         // L1292, L1368, L1406: failing run_izelc in run_izel_with_args, test, bench
         assert!(super::run_izel_with_args(&["arg1".to_string()]).is_err());
-        assert!(super::test_izel_project(None).is_err());
+        assert!(super::test_izel_project(None, None).is_err());
         assert!(super::bench_izel_project(None, None, None, false).is_err());
 
         // L1520, L1544, L1560, L1580: execute_command Izel layout errors
@@ -5196,28 +5231,131 @@ summary = "real"
         .is_err());
         env::set_current_dir(&orig).unwrap();
 
-        // Fix Wave #3: Izel layout Update / Publish / Test --threads=0
-        let d_iz = base.join("iz_app_fw3");
+        // Fix Wave #4: Izel layout Update (writes Izel.lock) / Publish (validates metadata+lockfile) / Test --threads
+        let d_iz = base.join("iz_app_fw4");
         fs::create_dir_all(d_iz.join("src")).unwrap();
         fs::write(
             d_iz.join("Izel.toml"),
-            "[package]\nname = \"iz_app_fw3\"\nversion = \"1.0.0\"\n",
+            "[package]\nname = \"iz_app_fw4\"\nversion = \"1.0.0\"\n",
         )
         .unwrap();
         fs::write(d_iz.join("src/main.iz"), "forge main() -> int { give 0 }\n").unwrap();
         env::set_current_dir(&d_iz).unwrap();
         assert!(execute_command(Command::Update).is_ok());
+        assert!(
+            d_iz.join("Izel.lock").is_file(),
+            "izel update must write Izel.lock"
+        );
         assert!(execute_command(Command::Publish).is_ok());
-        // Missing src/main.iz error branch for publish dry-run
-        fs::remove_file(d_iz.join("src/main.iz")).unwrap();
+
+        // Single-file test_izel_project with threads=Some(2) hits files.len() <= 1 branch
+        let fake_ok = d_iz.join("fake_izelc_ok.sh");
+        let fake_err = d_iz.join("fake_izelc_err.sh");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::write(&fake_ok, "#!/bin/sh\nexit 0\n").unwrap();
+            fs::set_permissions(&fake_ok, fs::Permissions::from_mode(0o755)).unwrap();
+            let prev_izelc = env::var_os("IZEL_PM_IZELC");
+            env::set_var("IZEL_PM_IZELC", &fake_ok);
+            assert!(execute_command(Command::Test {
+                filter: None,
+                threads: Some(2),
+            })
+            .is_ok());
+            if let Some(v) = prev_izelc {
+                env::set_var("IZEL_PM_IZELC", v);
+            } else {
+                env::remove_var("IZEL_PM_IZELC");
+            }
+        }
+        // Parallel test_izel_project with 2 files + filter & error path
+        fs::create_dir_all(d_iz.join("tests")).unwrap();
+        fs::write(
+            d_iz.join("tests/a.iz"),
+            "@test\nforge t_a() -> int { give 0 }\n",
+        )
+        .unwrap();
+        fs::write(
+            d_iz.join("tests/b.iz"),
+            "@test\nforge t_b() -> int { give 0 }\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::write(&fake_err, "#!/bin/sh\nexit 1\n").unwrap();
+            fs::set_permissions(&fake_err, fs::Permissions::from_mode(0o755)).unwrap();
+            let prev_izelc = env::var_os("IZEL_PM_IZELC");
+            env::set_var("IZEL_PM_IZELC", &fake_ok);
+            assert!(execute_command(Command::Test {
+                filter: Some("t_".to_string()),
+                threads: Some(2),
+            })
+            .is_ok());
+            assert!(execute_command(Command::Test {
+                filter: None,
+                threads: Some(2),
+            })
+            .is_ok());
+            env::set_var("IZEL_PM_IZELC", &fake_err);
+            assert!(execute_command(Command::Test {
+                filter: None,
+                threads: Some(2),
+            })
+            .is_err());
+            if let Some(v) = prev_izelc {
+                env::set_var("IZEL_PM_IZELC", v);
+            } else {
+                env::remove_var("IZEL_PM_IZELC");
+            }
+        }
+
+        // Publish validation error branches: broken path dep, missing entry, invalid semver, empty name, bad TOML, missing file
+        fs::write(
+            d_iz.join("Izel.toml"),
+            "[package]\nname = \"iz_app_fw4\"\nversion = \"1.0.0\"\n[dependencies]\nmissing_dep = { path = \"./does_not_exist\" }\n",
+        )
+        .unwrap();
         assert!(execute_command(Command::Publish).is_err());
-        // Missing [package] section error branch
-        fs::write(d_iz.join("Izel.toml"), "name = \"broken\"\n").unwrap();
+
+        fs::write(
+            d_iz.join("Izel.toml"),
+            "[package]\nname = \"iz_app_fw4\"\nversion = \"1.0\"\n",
+        )
+        .unwrap();
+        assert!(execute_command(Command::Publish).is_err());
+
+        fs::write(
+            d_iz.join("Izel.toml"),
+            "[package]\nname = \"iz_app_fw4\"\nversion = \"1.0.abc\"\n",
+        )
+        .unwrap();
+        assert!(execute_command(Command::Publish).is_err());
+
+        fs::write(
+            d_iz.join("Izel.toml"),
+            "[package]\nname = \"\"\nversion = \"1.0.0\"\n",
+        )
+        .unwrap();
         assert!(execute_command(Command::Update).is_err());
         assert!(execute_command(Command::Publish).is_err());
-        // Missing Izel.toml error branch
+
+        fs::write(
+            d_iz.join("Izel.toml"),
+            "[package]\nname = \"iz_app_fw4\"\nversion = \"1.0.0\"\n",
+        )
+        .unwrap();
+        fs::remove_file(d_iz.join("src/main.iz")).unwrap();
+        assert!(execute_command(Command::Publish).is_err());
+
+        fs::write(d_iz.join("Izel.toml"), "not valid = [toml\n").unwrap();
+        assert!(execute_command(Command::Update).is_err());
+        assert!(execute_command(Command::Publish).is_err());
+
         fs::remove_file(d_iz.join("Izel.toml")).unwrap();
         assert!(crate::sync_izel_lockfile().is_err());
+        assert!(crate::validate_izel_publish_dry_run().is_err());
         env::set_current_dir(&orig).unwrap();
 
         let _ = fs::remove_dir_all(&base);

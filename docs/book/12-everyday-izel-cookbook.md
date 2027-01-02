@@ -1,10 +1,10 @@
 # 12. Everyday Izel Cookbook (Rust & Python Rosetta Stone)
 
-Izel combines systems-level native performance (LLVM 17 AOT & JIT) with ergonomics designed for everyday scripting, CLI tools, data pipelines, and services. This chapter maps common Rust and Python idioms directly to idiomatic Izel `v0.116.0`.
+Izel combines systems-level native performance (LLVM 17 AOT & JIT) with ergonomics designed for everyday scripting, CLI tools, data pipelines, and services. This chapter maps common Rust and Python idioms directly to idiomatic Izel `v1.0.0`.
 
 ## Quick Rosetta Stone
 
-| Everyday Task | Python | Rust | Izel (`v0.116.0`) |
+| Everyday Task | Python | Rust | Izel (`v1.0.0`) |
 | --- | --- | --- | --- |
 | Initialize a project in `.` | `uv init` / `poetry init` | `cargo init` | `izel init` (`--bin`, `--lib`, `--workspace`) |
 | Create a new project | `uv init app` | `cargo new app` | `izel new app` |
@@ -72,13 +72,15 @@ draw std/http
 
 forge main() -> int {
     let f1 = json_kv_str("service", "izel-api")
-    let f2 = json_kv_int("version", 115)
+    let f2 = json_kv_int("version", 100)
     let f3 = json_kv_bool("ready", true)
     let payload = json_obj_wrap(str_concat(f1, str_concat(",", str_concat(f2, str_concat(",", f3)))))
 
     let svc = json_get_str_or(payload, "service", "unknown")
-    let resp = http_json_response(200, payload)
-    let body = http_body(resp)
+    let raw_resp = str_concat("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n", payload)
+    let body = http_body(raw_resp)
+    // On an accepted TCP stream `peer` from `net_tcp_accept`, send directly with:
+    // let _ = http_json_response(peer, 200, payload)
 
     println(svc)
     println(http_status_text(200))
@@ -89,7 +91,7 @@ forge main() -> int {
 
 Run the full runnable demo via `izelc examples/everyday_json_http_workflow.iz --run`.
 
-## Everyday CSV, CLI Flags, Typed Env & Time Workflows (`v0.116.0`)
+## Everyday CSV, CLI Flags, Typed Env & Time Workflows (`v1.0.0`)
 
 `std/csv`, `std/args`, `std/env`, and `std/time` include everyday helpers for building data-processing CLIs with zero boilerplate:
 

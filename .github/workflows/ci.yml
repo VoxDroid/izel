@@ -49,13 +49,25 @@ jobs:
       - name: Workspace tests
         run: cargo test --workspace
 
-      - name: Build and verify izel_rt static runtime
+      - name: Build and verify izel_rt static runtime & AOT dogfood binaries
         run: |
           cargo clippy --locked --manifest-path crates/izel_rt/Cargo.toml --all-targets -- -D warnings
           cargo build --release --locked --manifest-path crates/izel_rt/Cargo.toml
           SYMS="$(nm -g --defined-only crates/izel_rt/target/release/libizel_rt.a)"
-          printf "%s\n" "$SYMS" | grep -F "izel_ui_window_open" >/dev/null
-          printf "%s\n" "$SYMS" | grep -F "izel_net_https_request" >/dev/null
+          for sym in izel_ui_window_open izel_net_https_request izel_net_tcp_listen izel_str_concat izel_fs_mkdir_all izel_fs_copy; do
+            printf "%s\n" "$SYMS" | grep -F "$sym" >/dev/null
+          done
+          SYM_COUNT="$(printf "%s\n" "$SYMS" | grep -c "izel_")"
+          test "$SYM_COUNT" -ge 130
+          cargo build --bin izelc
+          export IZEL_RT_LIB="$PWD/crates/izel_rt/target/release/libizel_rt.a"
+          export IZEL_STD_PATH="$PWD/std"
+          for app in examples/v1_https_rest_cli.iz examples/v1_native_gui_calculator.iz examples/v1_json_http_server.iz; do
+            bin="/tmp/aot_$(basename "$app" .iz)"
+            ./target/debug/izelc "$app" --emit bin -o "$bin"
+            "$bin"
+            rm -f "$bin"
+          done
 
       - name: WASM playground tests
         run: cargo test --manifest-path tools/playground/wasm/Cargo.toml

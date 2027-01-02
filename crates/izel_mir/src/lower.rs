@@ -1170,11 +1170,30 @@ impl MirLowerer {
                 self.current_block = join_bb;
                 Rvalue::Use(Operand::Copy(res_local))
             }
-            HirExpr::Binary(op, left, right, _) => {
+            HirExpr::Binary(op, left, right, res_ty) => {
+                self.last_yielded_drop = None;
                 let lr = self.lower_expr(left);
+                let l_df = self
+                    .last_yielded_drop
+                    .take()
+                    .map(|(_, d)| d)
+                    .or_else(|| self.peek_drop_fn_for_expr(left));
                 let l_op = self.rvalue_to_operand(lr);
+                let mut bin_temps: Vec<(Local, String)> = Vec::new();
+                if let (Some(d), Operand::Copy(l) | Operand::Move(l)) = (l_df, &l_op) {
+                    bin_temps.push((*l, d));
+                }
+                self.last_yielded_drop = None;
                 let rr = self.lower_expr(right);
+                let r_df = self
+                    .last_yielded_drop
+                    .take()
+                    .map(|(_, d)| d)
+                    .or_else(|| self.peek_drop_fn_for_expr(right));
                 let r_op = self.rvalue_to_operand(rr);
+                if let (Some(d), Operand::Copy(l) | Operand::Move(l)) = (r_df, &r_op) {
+                    bin_temps.push((*l, d));
+                }
 
                 let mir_op = match op {
                     BinaryOp::Add => BinOp::Add,
@@ -1195,7 +1214,23 @@ impl MirLowerer {
                     BinaryOp::Ge => BinOp::Ge,
                     _ => BinOp::Add,
                 };
-                Rvalue::Binary(mir_op, l_op, r_op)
+                if !bin_temps.is_empty() {
+                    let bin_res = self.new_local("bin_tmp".to_string(), res_ty.clone());
+                    self.body.blocks[self.current_block]
+                        .instructions
+                        .push(Instruction::Assign(
+                            bin_res,
+                            Rvalue::Binary(mir_op, l_op, r_op),
+                        ));
+                    for (yl, ydf) in bin_temps {
+                        self.body.blocks[self.current_block]
+                            .instructions
+                            .push(Instruction::Call(None, ydf, vec![Operand::Copy(yl)]));
+                    }
+                    Rvalue::Use(Operand::Copy(bin_res))
+                } else {
+                    Rvalue::Binary(mir_op, l_op, r_op)
+                }
             }
             HirExpr::Unary(op, inner, _) => match op {
                 UnaryOp::Ref(is_mut) => {
@@ -1397,7 +1432,9 @@ impl MirLowerer {
                             return Rvalue::Use(Operand::Constant(Constant::Int(0)));
                         }
                     }
+                    self.last_yielded_drop = None;
                     let rv = self.lower_expr(e);
+                    self.last_yielded_drop = None;
                     let op = self.rvalue_to_operand(rv);
 
                     // Emit runtime assertions for @ensures on explicit returns.
@@ -1864,6 +1901,10 @@ impl MirLowerer {
                     }));
                 }
 
+                let mut merged_arm_drops = self.drop_scopes.clone();
+                let mut branch_df: Option<String> = None;
+                let mut branch_df_valid = true;
+
                 for (idx, arm) in arms.iter().enumerate() {
                     self.current_block = test_blocks[idx];
                     let next_bb = if idx + 1 < arms.len() {
@@ -1940,9 +1981,25 @@ impl MirLowerer {
                         self.current_block = body_bb;
                     }
 
+                    self.last_yielded_drop = None;
                     let arm_rv = self.lower_expr(&arm.body);
+                    let arm_yielded = self.last_yielded_drop.take();
+                    let arm_df = arm_yielded
+                        .map(|(_, d)| d)
+                        .or_else(|| self.peek_drop_fn_for_expr(&arm.body));
                     let arm_scope = self.drop_scopes.pop().unwrap_or_default();
                     if self.body.blocks[self.current_block].terminator.is_none() {
+                        Self::intersect_drop_scopes(&mut merged_arm_drops, &self.drop_scopes);
+                        if branch_df_valid {
+                            match (&branch_df, arm_df) {
+                                (None, Some(df)) => branch_df = Some(df),
+                                (Some(prev), Some(df)) if *prev == df => {}
+                                _ => {
+                                    branch_df = None;
+                                    branch_df_valid = false;
+                                }
+                            }
+                        }
                         if let Some(br) = branch_res {
                             self.body.blocks[self.current_block]
                                 .instructions
@@ -1960,8 +2017,12 @@ impl MirLowerer {
                     self.drop_scopes = saved_arm_drops;
                 }
 
+                self.drop_scopes = merged_arm_drops;
                 self.current_block = join_id;
                 if let Some(br) = branch_res {
+                    if let Some(df) = branch_df {
+                        self.last_yielded_drop = Some((br, df));
+                    }
                     Rvalue::Use(Operand::Copy(br))
                 } else {
                     Rvalue::Use(Operand::Constant(Constant::Int(0)))
@@ -7072,5 +7133,215 @@ mod tests {
             .filter(|i| matches!(i, Instruction::Call(_, n, _) if n == "__izel_auto_free"))
             .count();
         assert_eq!(auto_frees, 3);
+    }
+
+    #[test]
+    fn test_fix_wave4_branch_drop_intersect_and_binary_temp_drops() {
+        use izel_hir::{HirArm, HirBlock, HirExpr, HirForge, HirStmt};
+        use izel_parser::ast::{BinaryOp, Literal, Pattern};
+        use izel_resolve::DefId;
+        use izel_span::{BytePos, SourceId, Span};
+        use izel_typeck::type_system::{PrimType, Type};
+
+        let sp = Span::new(BytePos(0), BytePos(1), SourceId(0));
+        let str_ty = Type::Prim(PrimType::Str);
+        let int_ty = Type::Prim(PrimType::I32);
+        let bool_ty = Type::Prim(PrimType::Bool);
+
+        let mk_concat = |a: &str, b: &str| {
+            HirExpr::Call(
+                Box::new(HirExpr::Ident(
+                    "str_concat".into(),
+                    DefId(930),
+                    Type::Error,
+                    sp,
+                )),
+                vec![
+                    HirExpr::Literal(Literal::Str(a.into())),
+                    HirExpr::Literal(Literal::Str(b.into())),
+                ],
+                vec![],
+                str_ty.clone(),
+            )
+        };
+        let mk_zone_new = || {
+            HirExpr::Call(
+                Box::new(HirExpr::Ident(
+                    "zone_new".into(),
+                    DefId(931),
+                    Type::Error,
+                    sp,
+                )),
+                vec![HirExpr::Literal(Literal::Int(64))],
+                vec![],
+                int_ty.clone(),
+            )
+        };
+        let mk_str_free = |def_id: DefId| {
+            HirExpr::Call(
+                Box::new(HirExpr::Ident(
+                    "str_free".into(),
+                    DefId(932),
+                    Type::Error,
+                    sp,
+                )),
+                vec![HirExpr::Ident("outer_s".into(), def_id, str_ty.clone(), sp)],
+                vec![],
+                Type::Prim(PrimType::Void),
+            )
+        };
+
+        // 1. P0 regression: outer tracked local freed in arm 0, live in arm 1 -> no double-free after branch
+        let branch_intersect = HirExpr::Branch {
+            target: Box::new(HirExpr::Literal(Literal::Int(1))),
+            arms: vec![
+                HirArm {
+                    pattern: Pattern::Literal(Literal::Int(1)),
+                    bindings: vec![],
+                    guard: None,
+                    body: mk_str_free(DefId(940)),
+                },
+                HirArm {
+                    pattern: Pattern::Wildcard,
+                    bindings: vec![],
+                    guard: None,
+                    body: HirExpr::Literal(Literal::Int(0)),
+                },
+            ],
+            ty: Type::Prim(PrimType::Void),
+        };
+
+        // 2. Branch yielding same auto-drop fn across arms -> propagates last_yielded_drop to let binding
+        let branch_same_df = HirExpr::Branch {
+            target: Box::new(HirExpr::Literal(Literal::Int(1))),
+            arms: vec![
+                HirArm {
+                    pattern: Pattern::Literal(Literal::Int(1)),
+                    bindings: vec![],
+                    guard: None,
+                    body: mk_concat("a", "b"),
+                },
+                HirArm {
+                    pattern: Pattern::Wildcard,
+                    bindings: vec![],
+                    guard: None,
+                    body: mk_concat("c", "d"),
+                },
+            ],
+            ty: str_ty.clone(),
+        };
+
+        // 3. Branch yielding mismatched drop fns -> resets branch_df to None
+        let branch_mismatch_df = HirExpr::Branch {
+            target: Box::new(HirExpr::Literal(Literal::Int(1))),
+            arms: vec![
+                HirArm {
+                    pattern: Pattern::Literal(Literal::Int(1)),
+                    bindings: vec![],
+                    guard: None,
+                    body: mk_concat("e", "f"),
+                },
+                HirArm {
+                    pattern: Pattern::Wildcard,
+                    bindings: vec![],
+                    guard: None,
+                    body: mk_zone_new(),
+                },
+            ],
+            ty: str_ty.clone(),
+        };
+
+        // 4. Branch where arm 0 yields None and arm 1 yields owned -> branch_df_valid stays false
+        let branch_none_then_owned = HirExpr::Branch {
+            target: Box::new(HirExpr::Literal(Literal::Int(1))),
+            arms: vec![
+                HirArm {
+                    pattern: Pattern::Literal(Literal::Int(1)),
+                    bindings: vec![],
+                    guard: None,
+                    body: HirExpr::Literal(Literal::Str("lit".into())),
+                },
+                HirArm {
+                    pattern: Pattern::Wildcard,
+                    bindings: vec![],
+                    guard: None,
+                    body: mk_concat("g", "h"),
+                },
+            ],
+            ty: str_ty.clone(),
+        };
+
+        // 5. Binary temp drops: left-only, right-only, and both-sides owned temps
+        let bin_left = HirExpr::Binary(
+            BinaryOp::Eq,
+            Box::new(mk_concat("l", "1")),
+            Box::new(HirExpr::Literal(Literal::Str("l1".into()))),
+            bool_ty.clone(),
+        );
+        let bin_right = HirExpr::Binary(
+            BinaryOp::Eq,
+            Box::new(HirExpr::Literal(Literal::Str("r1".into()))),
+            Box::new(mk_concat("r", "1")),
+            bool_ty.clone(),
+        );
+        let bin_both = HirExpr::Binary(
+            BinaryOp::Eq,
+            Box::new(mk_concat("b", "1")),
+            Box::new(mk_concat("b", "2")),
+            bool_ty.clone(),
+        );
+
+        let forge = HirForge {
+            name: "fw4_branch_and_bin".into(),
+            def_id: DefId(949),
+            params: vec![],
+            ret_type: int_ty,
+            body: Some(HirBlock {
+                stmts: vec![
+                    HirStmt::Let {
+                        name: "outer_s".into(),
+                        def_id: DefId(940),
+                        ty: str_ty.clone(),
+                        init: Some(mk_concat("o", "s")),
+                        span: sp,
+                    },
+                    HirStmt::Expr(branch_intersect),
+                    HirStmt::Let {
+                        name: "b_same".into(),
+                        def_id: DefId(941),
+                        ty: str_ty,
+                        init: Some(branch_same_df),
+                        span: sp,
+                    },
+                    HirStmt::Expr(branch_mismatch_df),
+                    HirStmt::Expr(branch_none_then_owned),
+                    HirStmt::Expr(bin_left),
+                    HirStmt::Expr(bin_right),
+                    HirStmt::Expr(bin_both),
+                ],
+                expr: Some(Box::new(HirExpr::Literal(Literal::Int(0)))),
+                span: sp,
+            }),
+            requires: vec![],
+            ensures: vec![],
+            attributes: vec![],
+            name_span: sp,
+            span: sp,
+        };
+
+        let mut lowerer = MirLowerer::new();
+        let mir = lowerer.lower_forge(&forge);
+        let auto_frees: usize = mir
+            .blocks
+            .node_weights()
+            .flat_map(|b| b.instructions.iter())
+            .filter(|i| matches!(i, Instruction::Call(_, n, _) if n == "__izel_auto_free"))
+            .count();
+        // b_same (1) + bin_left (1) + bin_right (1) + bin_both (2) = 5 auto frees;
+        // outer_s must NOT be auto-freed after branch_intersect (no double-free!)
+        assert_eq!(
+            auto_frees, 5,
+            "expected 5 __izel_auto_free calls, got {auto_frees}"
+        );
     }
 }

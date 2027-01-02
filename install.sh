@@ -226,17 +226,23 @@ if [[ -d "${STAGE_DIR}/std" ]]; then
 fi
 
 if [[ -d "${STAGE_DIR}/lib" ]]; then
-    mkdir -p "${INSTALL_DIR}/lib"
-    for lib_file in "${STAGE_DIR}/lib/"*; do
-        if [[ -f "${lib_file}" ]]; then
-            cp -f "${lib_file}" "${INSTALL_DIR}/lib/"
-        fi
-    done
+    rm -rf "${INSTALL_DIR}/lib.new" "${INSTALL_DIR}/lib.old"
+    if ! cp -R "${STAGE_DIR}/lib" "${INSTALL_DIR}/lib.new"; then
+        rm -rf "${INSTALL_DIR}/std.new" "${INSTALL_DIR}/lib.new"
+        echo "Error: failed to stage runtime lib directory." >&2
+        exit 1
+    fi
 fi
 
+STAGED_OPT_BINS=""
 for opt_bin in ld.lld ld64.lld; do
     if [[ -f "${STAGE_DIR}/bin/${opt_bin}" ]]; then
-        install -m 755 "${STAGE_DIR}/bin/${opt_bin}" "${INSTALL_DIR}/bin/${opt_bin}"
+        if ! install -m 755 "${STAGE_DIR}/bin/${opt_bin}" "${INSTALL_DIR}/bin/${opt_bin}.new"; then
+            rm -rf "${INSTALL_DIR}/std.new" "${INSTALL_DIR}/lib.new" "${INSTALL_DIR}/bin/ld.lld.new" "${INSTALL_DIR}/bin/ld64.lld.new"
+            echo "Error: failed to stage bundled linker '${opt_bin}'." >&2
+            exit 1
+        fi
+        STAGED_OPT_BINS="${STAGED_OPT_BINS} ${opt_bin}"
     fi
 done
 
@@ -247,12 +253,12 @@ for bin_name in izelc izel; do
     elif [[ -f "${STAGE_DIR}/${bin_name}" ]]; then
         bin_src="${STAGE_DIR}/${bin_name}"
     else
-        rm -rf "${INSTALL_DIR}/std.new" "${INSTALL_DIR}/bin/izelc.new" "${INSTALL_DIR}/bin/izel.new"
+        rm -rf "${INSTALL_DIR}/std.new" "${INSTALL_DIR}/lib.new" "${INSTALL_DIR}/bin/izelc.new" "${INSTALL_DIR}/bin/izel.new" "${INSTALL_DIR}/bin/ld.lld.new" "${INSTALL_DIR}/bin/ld64.lld.new"
         echo "Error: expected binary '${bin_name}' not found in extracted archive." >&2
         exit 1
     fi
     if ! install -m 755 "${bin_src}" "${INSTALL_DIR}/bin/${bin_name}.new"; then
-        rm -rf "${INSTALL_DIR}/std.new" "${INSTALL_DIR}/bin/izelc.new" "${INSTALL_DIR}/bin/izel.new"
+        rm -rf "${INSTALL_DIR}/std.new" "${INSTALL_DIR}/lib.new" "${INSTALL_DIR}/bin/izelc.new" "${INSTALL_DIR}/bin/izel.new" "${INSTALL_DIR}/bin/ld.lld.new" "${INSTALL_DIR}/bin/ld64.lld.new"
         echo "Error: failed to stage binary '${bin_name}'." >&2
         exit 1
     fi
@@ -260,8 +266,9 @@ done
 
 INSTALLED_BINS=""
 SWAPPED_BINS=""
+ALL_BINS="izelc izel${STAGED_OPT_BINS}"
 rollback_binaries() {
-    for rb in izelc izel; do
+    for rb in ${ALL_BINS}; do
         if [[ " ${SWAPPED_BINS} " == *" ${rb} "* ]]; then
             if [[ -f "${INSTALL_DIR}/bin/${rb}.old" ]]; then
                 mv -f "${INSTALL_DIR}/bin/${rb}.old" "${INSTALL_DIR}/bin/${rb}" || echo "[warn] rollback failed restoring ${INSTALL_DIR}/bin/${rb}" >&2
@@ -273,9 +280,13 @@ rollback_binaries() {
         fi
         rm -f "${INSTALL_DIR}/bin/${rb}.new" || echo "[warn] rollback failed removing ${INSTALL_DIR}/bin/${rb}.new" >&2
     done
+    if [[ -d "${INSTALL_DIR}/lib.old" && ! -d "${INSTALL_DIR}/lib" ]]; then
+        mv "${INSTALL_DIR}/lib.old" "${INSTALL_DIR}/lib" || echo "[warn] rollback failed restoring ${INSTALL_DIR}/lib" >&2
+    fi
+    rm -rf "${INSTALL_DIR}/lib.new"
 }
 
-for bin_name in izelc izel; do
+for bin_name in ${ALL_BINS}; do
     rm -f "${INSTALL_DIR}/bin/${bin_name}.old"
     if [[ -f "${INSTALL_DIR}/bin/${bin_name}" ]]; then
         if ! cp -p "${INSTALL_DIR}/bin/${bin_name}" "${INSTALL_DIR}/bin/${bin_name}.old"; then
@@ -294,6 +305,27 @@ for bin_name in izelc izel; do
     SWAPPED_BINS="${SWAPPED_BINS} ${bin_name}"
     INSTALLED_BINS="${INSTALLED_BINS} ${bin_name}"
 done
+
+if [[ -d "${INSTALL_DIR}/lib.new" ]]; then
+    if [[ -d "${INSTALL_DIR}/lib" ]]; then
+        if ! mv "${INSTALL_DIR}/lib" "${INSTALL_DIR}/lib.old"; then
+            rollback_binaries
+            rm -rf "${INSTALL_DIR}/std.new"
+            echo "Error: failed to move existing runtime lib directory." >&2
+            exit 1
+        fi
+    fi
+    if ! mv "${INSTALL_DIR}/lib.new" "${INSTALL_DIR}/lib"; then
+        if [[ -d "${INSTALL_DIR}/lib.old" ]]; then
+            mv "${INSTALL_DIR}/lib.old" "${INSTALL_DIR}/lib" || echo "[warn] rollback failed restoring ${INSTALL_DIR}/lib" >&2
+        fi
+        rollback_binaries
+        rm -rf "${INSTALL_DIR}/std.new"
+        echo "Error: failed to atomically install runtime lib directory." >&2
+        exit 1
+    fi
+    rm -rf "${INSTALL_DIR}/lib.old"
+fi
 
 if [[ -d "${INSTALL_DIR}/std.new" ]]; then
     if [[ -d "${INSTALL_DIR}/std" ]]; then
@@ -316,7 +348,7 @@ if [[ -d "${INSTALL_DIR}/std.new" ]]; then
         exit 1
     fi
 fi
-rm -f "${INSTALL_DIR}/bin/izelc.old" "${INSTALL_DIR}/bin/izel.old"
+rm -f "${INSTALL_DIR}/bin/izelc.old" "${INSTALL_DIR}/bin/izel.old" "${INSTALL_DIR}/bin/ld.lld.old" "${INSTALL_DIR}/bin/ld64.lld.old"
 
 echo ""
 echo "Installed Izel ${VERSION} to ${INSTALL_DIR}/bin"

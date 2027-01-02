@@ -11,12 +11,13 @@ forge main() -> int {
         let resp = https_get(url)
         let code = http_status_code(resp)
         let body = http_body(resp)
-        let svc = json_get_str_or(body, "service", "unknown")
-        let banner = str_join2("REST LIVE OK: ", "", svc)
-        println(banner)
         given code >= 200 && code < 300 && len(body) > 0 {
+            let svc = json_get_str_or(body, "service", "unknown")
+            let banner = str_join2("REST LIVE OK: ", "", svc)
+            println(banner)
             give 0
         }
+        println("REST LIVE ERR")
         give 1
     }
     // Offline self-test: parse a realistic REST API JSON payload with automatic RAII cleanup

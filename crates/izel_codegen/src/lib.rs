@@ -10243,7 +10243,6 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             }
             cmd.arg(format!("/OUT:{}", out_path.display()));
         } else {
-            #[cfg(not(target_os = "macos"))]
             if let Some(ref lld_path) = fuse_ld {
                 if let Some(parent) = std::path::Path::new(lld_path)
                     .parent()
@@ -10253,8 +10252,6 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 }
                 cmd.arg("-fuse-ld=lld");
             }
-            #[cfg(target_os = "macos")]
-            let _ = &fuse_ld;
             cmd.arg(obj_path);
             if let Some(ref rt) = rt_lib {
                 cmd.arg(rt);

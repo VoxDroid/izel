@@ -244,7 +244,7 @@ bash tools/bootstrap/stage3_suite.sh
 
 ---
 
-## Live Benchmarks (`v0.117.0` Fair 13-Domain Suite + Blood Challenger)
+## Live Benchmarks (`v1.0.0` — `v0.117.0` Fair 13-Domain Baseline + Blood Challenger)
 
 Measured back-to-back on `Intel(R) Xeon(R) 6985P-C` (2 vCPUs, Linux x86_64, AVX-512F + FMA) via `python3 benchmarks/run_benchmarks.py`.
 Raw telemetry: [`benchmarks/results.json`](benchmarks/results.json) &middot; Full report: [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md) &middot; Dynamic chart: [`docs/assets/benchmark_chart.png`](docs/assets/benchmark_chart.png).
@@ -274,7 +274,7 @@ Raw telemetry: [`benchmarks/results.json`](benchmarks/results.json) &middot; Ful
 **Standalone Stage-3 Self-Host IR Telemetry**: **`2.05 ms`** (reported separately, not compared head-to-head against full `clang -O3` / `rustc`).
 **100-App Suite (compile + JIT)**: **2.523 s** (`100/100` passing &middot; **25.23 ms/app** &middot; **39.64 apps/sec**).
 
-> **Methodology & Fairness Disclosures (`v0.117.0`)**: All native binaries compile with host-native tuning (`-O3 -march=native` for C/C++20, plus `-ffast-math` on exact-integer-valued f64 SIMD kernels; `-C opt-level=3 -C target-cpu=native` for Rust). `zone_arena_1m` and `zone_tree_2m` compare Izel's `zone` arena against bump-pointer / contiguous `Vec` / slice arenas in C, C++20, Rust, and Go. `fib32` uses a runtime `argc` barrier across all languages; Izel's `0.81 ms` reflects MIR `SelfRecInline` 1-level self-recursion unrolling + LLVM CSE deduplicating `fib(n-3)` (~200K calls vs ~7.05M naive calls).
+> **Methodology & Fairness Disclosures (`v0.117.0` baseline carried into `v1.0.0`)**: All native binaries compile with host-native tuning (`-O3 -march=native` for C/C++20, plus `-ffast-math` on exact-integer-valued f64 SIMD kernels; `-C opt-level=3 -C target-cpu=native` for Rust). `zone_arena_1m` and `zone_tree_2m` compare Izel's `zone` arena against bump-pointer / contiguous `Vec` / slice arenas in C, C++20, Rust, and Go. `fib32` uses a runtime `argc` barrier across all languages; Izel's `0.81 ms` reflects MIR `SelfRecInline` 1-level self-recursion unrolling + LLVM CSE deduplicating `fib(n-3)` (~200K calls vs ~7.05M naive calls).
 
 ## Documentation, Editor Support & Assets
 
