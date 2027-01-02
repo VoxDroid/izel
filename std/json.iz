@@ -757,3 +757,22 @@ forge json_arr_wrap(inner: str) -> str {
     json_free_str(pre)
     give out
 }
+
+// =============================================================================
+// v1.0.0 Ergonomic Owned-Value JSON Helpers (auto-freed via Pillar 1 RAII)
+// =============================================================================
+
+forge json_get_str(s: str, key: str) -> str {
+    give json_get_str_or(s, key, "")
+}
+
+forge json_get_int(s: str, key: str) -> int {
+    give json_get_int_or(s, key, 0)
+}
+
+forge json_obj_join(a: str, b: str) -> str {
+    let p = json_str_concat(a, ",")
+    let out = json_str_concat(p, b)
+    json_free_str(p)
+    give out
+}

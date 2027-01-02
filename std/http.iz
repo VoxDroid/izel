@@ -859,3 +859,26 @@ forge http_query_pair(key: str, val: str) -> str {
     http_raw_str_free(p1)
     give out
 }
+
+// =============================================================================
+// v1.0.0 OS-Native HTTPS/TLS & Owned-Response Client API
+// =============================================================================
+
+@intrinsic("net_https_request")
+forge http_raw_https_request(method: str, url: str, body: str, content_type: str, timeout_ms: int) -> str
+
+forge https_request(method: str, url: str, body: str, content_type: str, timeout_ms: int) -> str {
+    give http_raw_https_request(method, url, body, content_type, timeout_ms)
+}
+
+forge https_get(url: str) -> str {
+    give http_raw_https_request("GET", url, "", "", 10000)
+}
+
+forge https_post_json(url: str, json_body: str) -> str {
+    give http_raw_https_request("POST", url, json_body, "application/json", 10000)
+}
+
+forge http_get_url(url: str) -> str {
+    give http_raw_https_request("GET", url, "", "", 10000)
+}

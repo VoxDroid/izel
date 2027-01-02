@@ -1861,6 +1861,380 @@ pub extern "C" fn izel_thread_join(handle: i32) -> i64 {
     }
 }
 
+
+// =============================================================================
+// Pillar 3 (v1.0.0): OS-Native HTTPS/TLS Transport & Native 2D UI Window/Canvas
+// =============================================================================
+
+fn parse_http_url(url: &str) -> Option<(String, u16, String)> {
+    let rest = url.strip_prefix("http://")?;
+    let (authority, path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, "/"),
+    };
+    if authority.is_empty() {
+        return None;
+    }
+    let (host, port) = match authority.rfind(':') {
+        Some(idx) => {
+            let p = authority[idx + 1..].parse::<u16>().ok()?;
+            (&authority[..idx], p)
+        }
+        None => (authority, 80u16),
+    };
+    if host.is_empty() {
+        return None;
+    }
+    Some((host.to_string(), port, path.to_string()))
+}
+
+fn http_plaintext_request(
+    method: &str,
+    url: &str,
+    body: &str,
+    content_type: &str,
+    timeout_ms: u64,
+) -> Option<String> {
+    let (host, port, path) = parse_http_url(url)?;
+    let addr = format!("{host}:{port}");
+    let mut addrs = std::net::ToSocketAddrs::to_socket_addrs(&addr).ok()?;
+    let sock_addr = addrs.next()?;
+    let timeout = Duration::from_millis(timeout_ms);
+    let mut stream = TcpStream::connect_timeout(&sock_addr, timeout).ok()?;
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUser-Agent: izel/1.0\r\nConnection: close\r\n"
+    );
+    if !content_type.is_empty() {
+        req.push_str(&format!("Content-Type: {content_type}\r\n"));
+    }
+    if !body.is_empty() {
+        req.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
+    req.push_str("\r\n");
+    req.push_str(body);
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut buf = Vec::new();
+    let _ = stream.read_to_end(&mut buf);
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+fn https_os_tls_request(
+    method: &str,
+    url: &str,
+    body: &str,
+    content_type: &str,
+    timeout_ms: u64,
+) -> Option<String> {
+    let tool = std::env::var("IZEL_HTTPS_TOOL").unwrap_or_else(|_| "curl".to_string());
+    let secs = (timeout_ms / 1000).max(1).to_string();
+    let mut cmd = std::process::Command::new(tool);
+    cmd.arg("--silent")
+        .arg("--show-error")
+        .arg("--include")
+        .arg("--max-time")
+        .arg(&secs)
+        .arg("-X")
+        .arg(method);
+    if !content_type.is_empty() {
+        cmd.arg("-H").arg(format!("Content-Type: {content_type}"));
+    }
+    if !body.is_empty() {
+        cmd.arg("--data-raw").arg(body);
+    }
+    cmd.arg(url);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Executes an HTTP or OS-native TLS HTTPS request and returns the raw HTTP response
+/// (status line + headers + `\r\n\r\n` + body) as a heap-allocated C string.
+/// Returns `""` and sets `io_last_status(-1)` on invalid input or transport failure.
+pub extern "C" fn izel_net_https_request(
+    method: *const c_char,
+    url: *const c_char,
+    body: *const c_char,
+    content_type: *const c_char,
+    timeout_ms: i32,
+) -> *mut c_char {
+    let Some(method_s) = c_ptr_to_string(method) else {
+        set_io_last_status(-1);
+        return alloc_runtime_string("");
+    };
+    let Some(url_s) = c_ptr_to_string(url) else {
+        set_io_last_status(-1);
+        return alloc_runtime_string("");
+    };
+    if method_s.is_empty() || url_s.is_empty() {
+        set_io_last_status(-1);
+        return alloc_runtime_string("");
+    }
+    let body_s = c_ptr_to_string(body).unwrap_or_default();
+    let ct_s = c_ptr_to_string(content_type).unwrap_or_default();
+    let clamped_ms = if timeout_ms <= 0 {
+        5000u64
+    } else {
+        (timeout_ms as u64).min(MAX_TIMEOUT_MS)
+    };
+    let resp = if url_s.starts_with("http://") {
+        http_plaintext_request(&method_s, &url_s, &body_s, &ct_s, clamped_ms)
+    } else if url_s.starts_with("https://") {
+        https_os_tls_request(&method_s, &url_s, &body_s, &ct_s, clamped_ms)
+    } else {
+        None
+    };
+    match resp {
+        Some(text) => {
+            set_io_last_status(0);
+            alloc_runtime_string(&text)
+        }
+        None => {
+            set_io_last_status(-1);
+            alloc_runtime_string("")
+        }
+    }
+}
+
+const MAX_UI_WINDOWS: usize = 64;
+const MAX_UI_DIM: i32 = 4096;
+
+struct UiWindowState {
+    width: usize,
+    height: usize,
+    pixels: Vec<u32>,
+    events: std::collections::VecDeque<(i32, i32, i32)>,
+    frames: u64,
+}
+
+#[derive(Default)]
+struct UiRegistry {
+    next_id: i32,
+    windows: HashMap<i32, UiWindowState>,
+}
+
+fn ui_registry() -> &'static Mutex<UiRegistry> {
+    static REG: OnceLock<Mutex<UiRegistry>> = OnceLock::new();
+    REG.get_or_init(|| Mutex::new(UiRegistry::default()))
+}
+
+fn lock_ui() -> std::sync::MutexGuard<'static, UiRegistry> {
+    ui_registry()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn glyph_5x7(ch: u8) -> [u8; 7] {
+    match ch.to_ascii_uppercase() {
+        b'0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+        b'1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        b'2' => [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+        b'3' => [0x1F, 0x02, 0x04, 0x06, 0x01, 0x11, 0x0E],
+        b'4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+        b'5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+        b'6' => [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+        b'7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        b'8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+        b'9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+        b'+' => [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
+        b'-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+        b'*' => [0x00, 0x15, 0x0E, 0x1F, 0x0E, 0x15, 0x00],
+        b'/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+        b'=' => [0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00],
+        b'.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+        b' ' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+        _ => [0x1F, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x1F],
+    }
+}
+
+pub extern "C" fn izel_ui_window_open(
+    title: *const c_char,
+    width: i32,
+    height: i32,
+) -> i32 {
+    if c_ptr_to_string(title).is_none()
+        || width <= 0
+        || height <= 0
+        || width > MAX_UI_DIM
+        || height > MAX_UI_DIM
+    {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let mut reg = lock_ui();
+    if reg.windows.len() >= MAX_UI_WINDOWS {
+        set_io_last_status(-1);
+        return -1;
+    }
+    reg.next_id += 1;
+    let id = reg.next_id;
+    let w = width as usize;
+    let h = height as usize;
+    reg.windows.insert(
+        id,
+        UiWindowState {
+            width: w,
+            height: h,
+            pixels: vec![0u32; w * h],
+            events: std::collections::VecDeque::new(),
+            frames: 0,
+        },
+    );
+    set_io_last_status(0);
+    id
+}
+
+pub extern "C" fn izel_ui_window_clear(win: i32, color_xrgb: i32) -> i32 {
+    let mut reg = lock_ui();
+    let Some(w) = reg.windows.get_mut(&win) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    let c = (color_xrgb as u32) & 0x00FF_FFFF;
+    w.pixels.fill(c);
+    set_io_last_status(0);
+    0
+}
+
+pub extern "C" fn izel_ui_window_fill_rect(
+    win: i32,
+    x: i32,
+    y: i32,
+    rw: i32,
+    rh: i32,
+    color_xrgb: i32,
+) -> i32 {
+    if rw <= 0 || rh <= 0 {
+        set_io_last_status(0);
+        return 0;
+    }
+    let mut reg = lock_ui();
+    let Some(w) = reg.windows.get_mut(&win) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    let x0 = x.max(0) as usize;
+    let y0 = y.max(0) as usize;
+    let x1 = (x.saturating_add(rw)).max(0).min(w.width as i32) as usize;
+    let y1 = (y.saturating_add(rh)).max(0).min(w.height as i32) as usize;
+    let c = (color_xrgb as u32) & 0x00FF_FFFF;
+    for py in y0..y1 {
+        let row = py * w.width;
+        for px in x0..x1 {
+            w.pixels[row + px] = c;
+        }
+    }
+    set_io_last_status(0);
+    0
+}
+
+pub extern "C" fn izel_ui_window_draw_text(
+    win: i32,
+    x: i32,
+    y: i32,
+    text: *const c_char,
+    color_xrgb: i32,
+) -> i32 {
+    let Some(s) = c_ptr_to_string(text) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    let mut reg = lock_ui();
+    let Some(w) = reg.windows.get_mut(&win) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    let c = (color_xrgb as u32) & 0x00FF_FFFF;
+    let mut cx = x;
+    for b in s.bytes() {
+        let glyph = glyph_5x7(b);
+        for (gy, bits) in glyph.iter().enumerate() {
+            let py = y + gy as i32;
+            if py >= 0 && (py as usize) < w.height {
+                for gx in 0..5 {
+                    if (bits & (1 << (4 - gx))) != 0 {
+                        let px = cx + gx;
+                        if px >= 0 && (px as usize) < w.width {
+                            w.pixels[(py as usize) * w.width + (px as usize)] = c;
+                        }
+                    }
+                }
+            }
+        }
+        cx += 6;
+    }
+    set_io_last_status(0);
+    0
+}
+
+pub extern "C" fn izel_ui_window_present(win: i32) -> i32 {
+    let mut reg = lock_ui();
+    let Some(w) = reg.windows.get_mut(&win) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    w.frames = w.frames.saturating_add(1);
+    set_io_last_status(0);
+    w.frames as i32
+}
+
+pub extern "C" fn izel_ui_window_push_event(win: i32, kind: i32, a: i32, b: i32) -> i32 {
+    let mut reg = lock_ui();
+    let Some(w) = reg.windows.get_mut(&win) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    w.events.push_back((kind, a, b));
+    set_io_last_status(0);
+    0
+}
+
+pub extern "C" fn izel_ui_window_poll_event(win: i32) -> i64 {
+    let mut reg = lock_ui();
+    let Some(w) = reg.windows.get_mut(&win) else {
+        set_io_last_status(-1);
+        return 0;
+    };
+    set_io_last_status(0);
+    match w.events.pop_front() {
+        Some((kind, a, b)) => {
+            let k = ((kind as u64) & 0xFFFF) << 48;
+            let x = ((a as u64) & 0x00FF_FFFF) << 24;
+            let y = (b as u64) & 0x00FF_FFFF;
+            (k | x | y) as i64
+        }
+        None => 0,
+    }
+}
+
+pub extern "C" fn izel_ui_window_get_pixel(win: i32, x: i32, y: i32) -> i32 {
+    let reg = lock_ui();
+    let Some(w) = reg.windows.get(&win) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if x < 0 || y < 0 || (x as usize) >= w.width || (y as usize) >= w.height {
+        set_io_last_status(-1);
+        return -1;
+    }
+    set_io_last_status(0);
+    w.pixels[(y as usize) * w.width + (x as usize)] as i32
+}
+
+pub extern "C" fn izel_ui_window_close(win: i32) -> i32 {
+    let mut reg = lock_ui();
+    if reg.windows.remove(&win).is_some() {
+        set_io_last_status(0);
+        0
+    } else {
+        set_io_last_status(-1);
+        -1
+    }
+}
+
 #[cfg_attr(coverage_nightly, coverage(off))]
 #[cfg(test)]
 mod tests {
@@ -3448,4 +3822,164 @@ mod v0292_sys_runtime_tests {
         assert_eq!(izel_fs_remove_dir_all(padded.as_ptr()), 0);
         assert!(!tmp.exists());
     }
+    #[test]
+    fn test_v100_pillar3_https_and_ui_runtime_full_coverage() {
+        use std::ffi::c_void;
+        use std::ptr;
+        unsafe extern "C" { fn free(ptr: *mut c_void); }
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        // 1. parse_http_url edge cases
+        assert!(parse_http_url("ftp://x").is_none());
+        assert!(parse_http_url("http://").is_none());
+        assert!(parse_http_url("http://:80/a").is_none());
+        assert!(parse_http_url("http://host:notaport/a").is_none());
+        assert_eq!(
+            parse_http_url("http://example.com"),
+            Some(("example.com".to_string(), 80, "/".to_string()))
+        );
+        assert_eq!(
+            parse_http_url("http://127.0.0.1:8080/api"),
+            Some(("127.0.0.1".to_string(), 8080, "/api".to_string()))
+        );
+
+        // 2. izel_net_https_request invalid args & schemes
+        let c_empty = CString::new("").unwrap();
+        let c_get = CString::new("GET").unwrap();
+        let c_post = CString::new("POST").unwrap();
+        let c_bad_scheme = CString::new("ftp://example.com").unwrap();
+        let c_ct = CString::new("application/json").unwrap();
+        let c_body = CString::new("{\"ok\":true}").unwrap();
+        for p in [
+            izel_net_https_request(ptr::null(), c_bad_scheme.as_ptr(), ptr::null(), ptr::null(), 0),
+            izel_net_https_request(c_get.as_ptr(), ptr::null(), ptr::null(), ptr::null(), 0),
+            izel_net_https_request(c_empty.as_ptr(), c_bad_scheme.as_ptr(), ptr::null(), ptr::null(), 0),
+            izel_net_https_request(c_get.as_ptr(), c_empty.as_ptr(), ptr::null(), ptr::null(), 0),
+            izel_net_https_request(c_get.as_ptr(), c_bad_scheme.as_ptr(), ptr::null(), ptr::null(), 1000),
+        ] {
+            let s = unsafe { CStr::from_ptr(p).to_string_lossy().into_owned() };
+            unsafe { free(p as *mut c_void) };
+            assert_eq!(s, "");
+        }
+
+        // 3. Real local HTTP/1.1 loopback round-trip (POST with body + content-type)
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let srv = std::thread::spawn(move || {
+            if let Ok((mut sock, _)) = listener.accept() {
+                let mut req_buf = [0u8; 512];
+                let _ = sock.read(&mut req_buf);
+                let _ = sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"pong\":1}");
+            }
+        });
+        let url_http = CString::new(format!("http://127.0.0.1:{port}/ping")).unwrap();
+        let resp_ptr = izel_net_https_request(
+            c_post.as_ptr(),
+            url_http.as_ptr(),
+            c_body.as_ptr(),
+            c_ct.as_ptr(),
+            2000,
+        );
+        let resp_s = unsafe { CStr::from_ptr(resp_ptr).to_string_lossy().into_owned() };
+        unsafe { free(resp_ptr as *mut c_void) };
+        srv.join().unwrap();
+        assert!(resp_s.contains("200 OK") && resp_s.contains("{\"pong\":1}"));
+
+        // Plaintext HTTP connection failure path
+        let url_dead = CString::new("http://127.0.0.1:1/fail").unwrap();
+        let p_fail = izel_net_https_request(c_get.as_ptr(), url_dead.as_ptr(), ptr::null(), ptr::null(), 200);
+        unsafe { free(p_fail as *mut c_void) };
+
+        // 4. HTTPS OS-TLS path via IZEL_HTTPS_TOOL mock (success + non-zero exit + missing binary)
+        let url_https = CString::new("https://example.com/v1").unwrap();
+        std::env::set_var("IZEL_HTTPS_TOOL", "echo");
+        let p_https_ok = izel_net_https_request(
+            c_post.as_ptr(),
+            url_https.as_ptr(),
+            c_body.as_ptr(),
+            c_ct.as_ptr(),
+            0,
+        );
+        let s_https_ok = unsafe { CStr::from_ptr(p_https_ok).to_string_lossy().into_owned() };
+        unsafe { free(p_https_ok as *mut c_void) };
+        assert!(s_https_ok.contains("https://example.com/v1"));
+
+        std::env::set_var("IZEL_HTTPS_TOOL", "false");
+        let p_https_err = izel_net_https_request(
+            c_get.as_ptr(),
+            url_https.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            1000,
+        );
+        unsafe { free(p_https_err as *mut c_void) };
+
+        std::env::set_var("IZEL_HTTPS_TOOL", "/nonexistent-izel-tls-tool");
+        let p_https_missing = izel_net_https_request(
+            c_get.as_ptr(),
+            url_https.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            1000,
+        );
+        unsafe { free(p_https_missing as *mut c_void) };
+        std::env::remove_var("IZEL_HTTPS_TOOL");
+
+        // 5. Native 2D UI window/canvas/event-loop full branch coverage
+        let c_title = CString::new("Izel Calc").unwrap();
+        assert_eq!(izel_ui_window_open(ptr::null(), 100, 100), -1);
+        assert_eq!(izel_ui_window_open(c_title.as_ptr(), 0, 100), -1);
+        assert_eq!(izel_ui_window_open(c_title.as_ptr(), 100, 0), -1);
+        assert_eq!(izel_ui_window_open(c_title.as_ptr(), 5000, 100), -1);
+        assert_eq!(izel_ui_window_open(c_title.as_ptr(), 100, 5000), -1);
+
+        assert_eq!(izel_ui_window_clear(99999, 0), -1);
+        assert_eq!(izel_ui_window_fill_rect(99999, 0, 0, 10, 10, 0), -1);
+        assert_eq!(izel_ui_window_draw_text(99999, 0, 0, c_title.as_ptr(), 0), -1);
+        assert_eq!(izel_ui_window_present(99999), -1);
+        assert_eq!(izel_ui_window_push_event(99999, 1, 2, 3), -1);
+        assert_eq!(izel_ui_window_poll_event(99999), 0);
+        assert_eq!(izel_ui_window_get_pixel(99999, 0, 0), -1);
+        assert_eq!(izel_ui_window_close(99999), -1);
+
+        let win = izel_ui_window_open(c_title.as_ptr(), 64, 48);
+        assert!(win > 0);
+        assert_eq!(izel_ui_window_clear(win, 0x112233), 0);
+        assert_eq!(izel_ui_window_get_pixel(win, 0, 0), 0x112233);
+        assert_eq!(izel_ui_window_get_pixel(win, -1, 0), -1);
+        assert_eq!(izel_ui_window_get_pixel(win, 0, -1), -1);
+        assert_eq!(izel_ui_window_get_pixel(win, 64, 0), -1);
+        assert_eq!(izel_ui_window_get_pixel(win, 0, 48), -1);
+
+        assert_eq!(izel_ui_window_fill_rect(win, 0, 0, 0, 5, 0xFFFFFF), 0);
+        assert_eq!(izel_ui_window_fill_rect(win, 0, 0, 5, 0, 0xFFFFFF), 0);
+        assert_eq!(izel_ui_window_fill_rect(win, 4, 4, 10, 10, 0xAABBCC), 0);
+        assert_eq!(izel_ui_window_get_pixel(win, 5, 5), 0xAABBCC);
+
+        assert_eq!(izel_ui_window_draw_text(win, 0, 0, ptr::null(), 0xFFFFFF), -1);
+        let c_all = CString::new("0123456789+-*/=. A").unwrap();
+        assert_eq!(izel_ui_window_draw_text(win, 2, 2, c_all.as_ptr(), 0xFFFFFF), 0);
+        assert_eq!(izel_ui_window_draw_text(win, -10, -10, c_all.as_ptr(), 0xFFFFFF), 0);
+        assert_eq!(izel_ui_window_present(win), 1);
+
+        assert_eq!(izel_ui_window_poll_event(win), 0);
+        assert_eq!(izel_ui_window_push_event(win, 1, 120, 240), 0);
+        let ev = izel_ui_window_poll_event(win);
+        assert_eq!((ev >> 48) & 0xFFFF, 1);
+        assert_eq!((ev >> 24) & 0x00FF_FFFF, 120);
+        assert_eq!(ev & 0x00FF_FFFF, 240);
+        assert_eq!(izel_ui_window_close(win), 0);
+
+        // Window cap branch
+        let mut wins = Vec::new();
+        for _ in 0..MAX_UI_WINDOWS {
+            wins.push(izel_ui_window_open(c_title.as_ptr(), 8, 8));
+        }
+        assert_eq!(izel_ui_window_open(c_title.as_ptr(), 8, 8), -1);
+        for w in wins {
+            assert_eq!(izel_ui_window_close(w), 0);
+        }
+    }
+
 }

@@ -366,3 +366,26 @@ forge str_zone_concat(arena: ptr, a: str, b: str) -> ptr {
     write_u8(buf, na + nb, 0)
     give buf
 }
+
+// =============================================================================
+// v1.0.0 Ergonomic Owned-String Helpers (auto-freed via Pillar 1 RAII)
+// =============================================================================
+
+forge str_join2(a: str, sep: str, b: str) -> str {
+    let p = concat(a, sep)
+    let out = concat(p, b)
+    give out
+}
+
+forge str_repeat(s: str, count: int) -> str {
+    given count <= 0 {
+        give concat("", "")
+    }
+    let ~acc = concat("", "")
+    let ~i = 0
+    while i < count {
+        acc = concat(acc, s)
+        i += 1
+    }
+    give acc
+}

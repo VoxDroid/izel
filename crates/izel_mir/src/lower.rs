@@ -74,7 +74,10 @@ impl MirLowerer {
             | "str_slice" | "str_replace" | "str_to_upper" | "str_to_lower" | "str_trim"
             | "str_repeat" | "path_str_slice" | "path_str_concat" | "to_str" | "read_file"
             | "read_stdin" | "native_read_file" | "vec_new" | "vec_reserve" | "vec_push_grow"
-            | "intmap_new" => Some("__izel_auto_free"),
+            | "intmap_new" | "https_request" | "https_get" | "https_post_json" | "http_get_url"
+            | "str_join2" | "fs_read_text" | "json_get_str" | "json_obj_join"
+            | "json_kv_str" | "json_kv_int" | "json_kv_bool" | "json_obj_wrap"
+            | "json_arr_wrap" => Some("__izel_auto_free"),
             "zone_new" => Some("zone_free"),
             "strmap_new" | "strmap_put_grow" => Some("strmap_free"),
             _ => None,

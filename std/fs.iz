@@ -144,3 +144,19 @@ forge fs_line_count(path: str) -> int {
     }
     give lines;
 }
+
+// =============================================================================
+// v1.0.0 Ergonomic Owned-Value File Helpers
+// =============================================================================
+
+forge fs_read_text(path: str) -> str {
+    give try_read_file(path);
+}
+
+forge fs_write_text(path: str, content: str) -> bool {
+    give try_write_file(path, content) == 0;
+}
+
+forge fs_append_text(path: str, content: str) -> bool {
+    give try_append_file(path, content) == 0;
+}
