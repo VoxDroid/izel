@@ -2931,3 +2931,83 @@ fn test_v0930_json_quiet_logs_and_json_surrogate_key() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_v100_pillar1_raii_drop_hooks_and_pillar2_generics_f64_inference() {
+    let src = r#"
+draw std/io
+draw std/str
+draw std/collections
+
+shape Guard {
+    id: int
+}
+
+forge Guard_drop(g: ptr) -> void {
+    print("Guard_drop called")
+}
+
+forge identity<T>(x: T) -> T {
+    give x
+}
+
+forge main() -> int {
+    let x = -4.25
+    let abs_x = given x < 0.0 { 0.0 - x } else { x }
+    let g = identity(42)
+    let ~s = concat("hello ", "izel")
+    s = to_upper(s)
+    println(s)
+    let ~v = vec_new(2)
+    v = vec_push_grow(v, 10)
+    v = vec_push_grow(v, 20)
+    v = vec_push_grow(v, 30)
+    let ~i = 0
+    while i < 3 {
+        let tmp = concat("loop-", "item")
+        given i == 1 {
+            i += 1
+            next
+        }
+        given i == 2 {
+            break
+        }
+        i += 1
+    }
+    given g == 42 && vec_len(v) == 3 && abs_x > 4.2 {
+        give 0
+    }
+    give 1
+}
+"#;
+    let dir = std::env::temp_dir().join(format!(
+        "izel_v100_p1p2_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("p1p2.iz");
+    std::fs::write(&file, src).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&file)
+        .arg("--run")
+        .env(
+            "IZEL_STD_PATH",
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        )
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "p1p2 failed: stdout={stdout} stderr={stderr}"
+    );
+    assert!(
+        stdout.contains("HELLO IZEL"),
+        "expected HELLO IZEL in stdout: {stdout}"
+    );
+}

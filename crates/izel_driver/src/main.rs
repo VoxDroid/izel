@@ -824,6 +824,23 @@ fn main() -> Result<()> {
     }
     let mut mir_lowerer = izel_mir::lower::MirLowerer::new();
     mir_lowerer.check_contracts = session.options.contracts_checked();
+    {
+        let mut shapes = std::collections::HashMap::new();
+        for item in &hir_module.items {
+            if let izel_hir::HirItem::Shape(sh) = item {
+                shapes.insert(sh.name.clone(), sh.def_id);
+            }
+        }
+        for item in &hir_module.items {
+            if let izel_hir::HirItem::Forge(f) = item {
+                if let Some(shape_name) = f.name.strip_suffix("_drop") {
+                    if let Some(&shape_def_id) = shapes.get(shape_name) {
+                        mir_lowerer.register_drop_hook(shape_def_id, f.name.clone());
+                    }
+                }
+            }
+        }
+    }
     let mut borrow_checker = izel_borrow::BorrowChecker::new();
     let mut mir_bodies = std::collections::HashMap::new();
 

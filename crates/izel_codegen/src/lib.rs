@@ -1919,6 +1919,23 @@ impl<'ctx, 'a> MirCodegen<'ctx, 'a> {
                 self.builder.build_store(ptr, val).expect("LLVM IR builder");
             }
             Instruction::Call(dest, name, args) => {
+                if name == "__izel_auto_free" {
+                    if let Some(arg) = args.first() {
+                        let val = self.gen_operand(arg, body);
+                        if val.is_pointer_value() {
+                            let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+                            let free_fn = self.module.get_function("free").unwrap_or_else(|| {
+                                let fn_ty =
+                                    self.context.void_type().fn_type(&[ptr_ty.into()], false);
+                                self.module.add_function("free", fn_ty, None)
+                            });
+                            self.builder
+                                .build_call(free_fn, &[val.into()], "")
+                                .expect("LLVM IR builder");
+                        }
+                    }
+                    return Ok(());
+                }
                 if self.known_shapes.contains(name.as_str()) && !args.is_empty() {
                     if let Some(dest_local) = dest {
                         let ty = self.local_ty(*dest_local, body);
@@ -20599,5 +20616,56 @@ mod tests {
         } else {
             std::env::remove_var("IZEL_CC");
         }
+    }
+
+    #[test]
+    fn test_v100_codegen_auto_free_instruction_branches() {
+        use inkwell::context::Context;
+        use izel_mir::{
+            BasicBlock, Constant, Instruction, Local, LocalData, MirBody, Operand, Terminator,
+        };
+        use izel_typeck::type_system::{Lifetime, PrimType, Type};
+
+        let ctx = Context::create();
+        let module = ctx.create_module("v100_auto_free");
+        let builder = ctx.create_builder();
+        let mut cg = MirCodegen::new(&ctx, &module, &builder);
+        let fn_type = ctx.void_type().fn_type(&[], false);
+        let fn_val = module.add_function("test_auto_free", fn_type, None);
+        let mut body = MirBody::new();
+        body.locals.push(LocalData {
+            ty: Type::Pointer(Box::new(Type::Prim(PrimType::U8)), false, Lifetime::Static),
+            name: "p".to_string(),
+        });
+        let bb = body.blocks.add_node(BasicBlock {
+            instructions: vec![
+                // Empty args branch
+                Instruction::Call(None, "__izel_auto_free".to_string(), vec![]),
+                // Non-pointer operand branch
+                Instruction::Call(
+                    None,
+                    "__izel_auto_free".to_string(),
+                    vec![Operand::Constant(Constant::Int(42))],
+                ),
+                // Pointer operand (declares free)
+                Instruction::Call(
+                    None,
+                    "__izel_auto_free".to_string(),
+                    vec![Operand::Copy(Local(0))],
+                ),
+                // Pointer operand again (reuses existing free)
+                Instruction::Call(
+                    None,
+                    "__izel_auto_free".to_string(),
+                    vec![Operand::Copy(Local(0))],
+                ),
+            ],
+            terminator: Some(Terminator::Return(None)),
+        });
+        body.entry = bb;
+        cg.gen_mir_body(fn_val, &body).expect("codegen should succeed");
+        let ir = module.print_to_string().to_string();
+        assert!(ir.contains("call void @free(ptr"), "ir was:
+{ir}");
     }
 }

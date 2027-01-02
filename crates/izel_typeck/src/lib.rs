@@ -2384,6 +2384,7 @@ impl TypeChecker {
             (other, Type::Var(id)) => self.occurs_check_and_adjust_levels(*id, other),
             (Type::Prim(PrimType::Never), _) | (_, Type::Prim(PrimType::Never)) => true,
             (Type::Prim(p1), Type::Prim(p2)) => p1 == p2,
+            (Type::Param(p1), Type::Param(p2)) => p1 == p2,
             (Type::Prim(PrimType::None), Type::Optional(_)) => true,
             (Type::Optional(_), Type::Prim(PrimType::None)) => true,
             (Type::Prim(PrimType::None), Type::Cascade(_)) => true,
@@ -13620,5 +13621,12 @@ forge main(big: i64) -> i32 {
             tc2.env.last().unwrap().get("z").map(|s| &s.ty),
             Some(&Type::Error)
         );
+    }
+
+    #[test]
+    fn test_v100_unify_generic_type_params() {
+        let mut tc = TypeChecker::new();
+        assert!(tc.unify(&Type::Param("T".to_string()), &Type::Param("T".to_string())));
+        assert!(!tc.unify(&Type::Param("T".to_string()), &Type::Param("U".to_string())));
     }
 }

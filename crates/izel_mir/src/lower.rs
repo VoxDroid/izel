@@ -24,10 +24,13 @@ pub struct MirLowerer {
     vars: HashMap<DefId, Local>,
     pub check_contracts: bool,
     current_ensures: Vec<HirExpr>,
-    loop_stack: Vec<(BlockId, BlockId)>,
+    loop_stack: Vec<(BlockId, BlockId, usize)>,
     active_zones: Vec<String>,
     active_bind_params: Vec<String>,
     active_each_vars: Vec<(String, Local)>,
+    drop_scopes: Vec<Vec<(Local, String)>>,
+    local_decl_scope: HashMap<Local, usize>,
+    pub drop_hooks: HashMap<DefId, String>,
 }
 
 impl Default for MirLowerer {
@@ -55,7 +58,153 @@ impl MirLowerer {
             active_zones: Vec::new(),
             active_bind_params: Vec::new(),
             active_each_vars: Vec::new(),
+            drop_scopes: Vec::new(),
+            local_decl_scope: HashMap::new(),
+            drop_hooks: HashMap::new(),
         }
+    }
+
+    pub fn register_drop_hook(&mut self, shape_def_id: DefId, drop_fn: String) {
+        self.drop_hooks.insert(shape_def_id, drop_fn);
+    }
+
+    fn auto_drop_fn_for_call(callee_name: &str) -> Option<&'static str> {
+        match callee_name {
+            "concat" | "slice" | "replace" | "to_upper" | "to_lower" | "trim" | "str_concat"
+            | "str_slice" | "str_replace" | "str_to_upper" | "str_to_lower" | "str_trim"
+            | "str_repeat" | "path_str_slice" | "path_str_concat" | "to_str" | "read_file"
+            | "read_stdin" | "native_read_file" | "vec_new" | "vec_reserve" | "vec_push_grow"
+            | "intmap_new" => Some("__izel_auto_free"),
+            "zone_new" => Some("zone_free"),
+            "strmap_new" | "strmap_put_grow" => Some("strmap_free"),
+            _ => None,
+        }
+    }
+
+    fn is_consuming_call(&self, callee_name: &str) -> bool {
+        matches!(
+            callee_name,
+            "free"
+                | "str_free"
+                | "free_str"
+                | "path_free_str"
+                | "vec_free"
+                | "intmap_free"
+                | "strmap_free"
+                | "zone_free"
+                | "write_ptr"
+                | "izel_rt_shape_set"
+                | "strmap_set"
+                | "strmap_put_grow"
+                | "vec_push_grow"
+                | "vec_reserve"
+                | "http_raw_str_free"
+                | "http_free_str"
+                | "http_raw_free"
+        ) || self.drop_hooks.values().any(|f| f == callee_name)
+    }
+
+    fn untrack_drop(&mut self, local: Local) -> Option<String> {
+        for scope in self.drop_scopes.iter_mut().rev() {
+            if let Some(pos) = scope.iter().rposition(|(l, _)| *l == local) {
+                return Some(scope.remove(pos).1);
+            }
+        }
+        None
+    }
+
+    fn track_drop(&mut self, local: Local, drop_fn: String) {
+        self.untrack_drop(local);
+        if self.drop_scopes.is_empty() {
+            return;
+        }
+        let depth = self
+            .local_decl_scope
+            .get(&local)
+            .copied()
+            .unwrap_or(self.drop_scopes.len() - 1)
+            .min(self.drop_scopes.len() - 1);
+        self.drop_scopes[depth].push((local, drop_fn));
+    }
+
+    fn emit_drops_from_depth(&mut self, min_depth: usize, skip_local: Option<Local>) {
+        if self.body.blocks[self.current_block].terminator.is_some() {
+            return;
+        }
+        let mut to_emit: Vec<(Local, String)> = Vec::new();
+        for scope in self.drop_scopes[min_depth..].iter().rev() {
+            for (local, drop_fn) in scope.iter().rev() {
+                if skip_local != Some(*local) {
+                    to_emit.push((*local, drop_fn.clone()));
+                }
+            }
+        }
+        for (local, drop_fn) in to_emit {
+            let op = self.drop_operand_for(local);
+            self.body.blocks[self.current_block]
+                .instructions
+                .push(Instruction::Call(None, drop_fn, vec![op]));
+        }
+    }
+
+    fn drop_operand_for(&self, local: Local) -> Operand {
+        if self
+            .body
+            .locals
+            .get(local.0)
+            .is_some_and(|d| Self::is_type_copyable(&d.ty))
+        {
+            Operand::Copy(local)
+        } else {
+            Operand::Move(local)
+        }
+    }
+
+    fn known_alloc_return_type(callee_name: &str) -> Option<Type> {
+        match callee_name {
+            "concat" | "slice" | "replace" | "to_upper" | "to_lower" | "trim" | "str_concat"
+            | "str_slice" | "str_replace" | "str_to_upper" | "str_to_lower" | "str_trim"
+            | "str_repeat" | "path_str_slice" | "path_str_concat" | "to_str" | "read_file"
+            | "read_stdin" | "native_read_file" => Some(Type::Prim(PrimType::Str)),
+            "vec_new" | "vec_reserve" | "vec_push_grow" | "intmap_new" | "strmap_new"
+            | "strmap_put_grow" | "zone_new" => Some(Type::Pointer(
+                Box::new(Type::Prim(PrimType::U8)),
+                false,
+                izel_typeck::type_system::Lifetime::Static,
+            )),
+            _ => None,
+        }
+    }
+
+    fn has_pending_drops(&self) -> bool {
+        self.drop_scopes.iter().any(|s| !s.is_empty())
+    }
+
+    fn resolve_drop_fn_for_binding(
+        &mut self,
+        val_expr: &HirExpr,
+        local_ty: &Type,
+    ) -> Option<String> {
+        if let HirExpr::Ident(_, src_def_id, _, _) = val_expr {
+            if let Some(&src_local) = self.vars.get(src_def_id) {
+                if let Some(df) = self.untrack_drop(src_local) {
+                    return Some(df);
+                }
+            }
+        }
+        if let HirExpr::Call(callee, _, _, _) = val_expr {
+            if let HirExpr::Ident(callee_name, _, _, _) = callee.as_ref() {
+                if let Some(df) = Self::auto_drop_fn_for_call(callee_name) {
+                    return Some(df.to_string());
+                }
+            }
+        }
+        if let Type::Adt(def_id) = local_ty {
+            if let Some(df) = self.drop_hooks.get(def_id) {
+                return Some(df.clone());
+            }
+        }
+        None
     }
 
     pub fn lower_forge(&mut self, forge: &HirForge) -> MirBody {
@@ -63,6 +212,8 @@ impl MirLowerer {
         self.loop_stack.clear();
         self.active_zones.clear();
         self.active_each_vars.clear();
+        self.drop_scopes.clear();
+        self.local_decl_scope.clear();
         self.current_ensures = forge.ensures.clone();
         self.body.arg_count = forge.params.len();
         self.forge_name = forge.name.clone();
@@ -211,8 +362,10 @@ impl MirLowerer {
     }
 
     fn lower_block(&mut self, block: &HirBlock) -> Rvalue {
+        self.drop_scopes.push(Vec::new());
         for stmt in &block.stmts {
             if self.body.blocks[self.current_block].terminator.is_some() {
+                self.drop_scopes.pop();
                 return Rvalue::Use(Operand::Constant(Constant::Bool(false)));
             }
             let start_block = self.current_block;
@@ -237,9 +390,10 @@ impl MirLowerer {
             }
         }
         if self.body.blocks[self.current_block].terminator.is_some() {
+            self.drop_scopes.pop();
             return Rvalue::Use(Operand::Constant(Constant::Bool(false)));
         }
-        if let Some(expr) = &block.expr {
+        let rv = if let Some(expr) = &block.expr {
             let start_block = self.current_block;
             let start_idx = self.body.blocks[start_block].instructions.len();
             let start_nodes = self.body.blocks.node_count();
@@ -263,7 +417,24 @@ impl MirLowerer {
             rv
         } else {
             Rvalue::Use(Operand::Constant(Constant::Bool(false)))
+        };
+        let yielded_local = match &rv {
+            Rvalue::Use(Operand::Copy(l) | Operand::Move(l)) => Some(*l),
+            _ => None,
+        };
+        if let Some(scope) = self.drop_scopes.pop() {
+            if self.body.blocks[self.current_block].terminator.is_none() {
+                for (local, drop_fn) in scope.into_iter().rev() {
+                    if yielded_local != Some(local) {
+                        let op = self.drop_operand_for(local);
+                        self.body.blocks[self.current_block]
+                            .instructions
+                            .push(Instruction::Call(None, drop_fn, vec![op]));
+                    }
+                }
+            }
         }
+        rv
     }
 
     fn lower_stmt(&mut self, stmt: &HirStmt) {
@@ -280,30 +451,67 @@ impl MirLowerer {
                     let local = if let Some(&existing) = self.vars.get(def_id) {
                         existing
                     } else {
-                        let local_ty = if matches!(ty, Type::Error) {
-                            self.infer_expr_type(val_expr)
+                        let mut local_ty = if matches!(ty, Type::Error | Type::Var(_)) {
+                            let inferred = self.infer_expr_type(val_expr);
+                            if matches!(inferred, Type::Error | Type::Var(_)) {
+                                ty.clone()
+                            } else {
+                                inferred
+                            }
                         } else {
                             ty.clone()
                         };
+                        if matches!(local_ty, Type::Error | Type::Var(_)) {
+                            let rv_ty = self.infer_rvalue_type(&rvalue);
+                            if !matches!(rv_ty, Type::Error | Type::Var(_)) {
+                                local_ty = rv_ty;
+                            }
+                        }
                         let local = self.new_local(name.clone(), local_ty);
                         self.write_variable(*def_id, local);
+                        if !self.drop_scopes.is_empty() {
+                            self.local_decl_scope
+                                .insert(local, self.drop_scopes.len() - 1);
+                        }
                         local
                     };
+                    let resolved_ty = self.body.locals[local.0].ty.clone();
+                    let drop_fn = self.resolve_drop_fn_for_binding(val_expr, &resolved_ty);
 
                     self.body.blocks[self.current_block]
                         .instructions
                         .push(Instruction::Assign(local, rvalue));
+                    if let Some(df) = drop_fn {
+                        self.track_drop(local, df);
+                    }
                 } else if !self.vars.contains_key(def_id) {
                     let local = self.new_local(name.clone(), ty.clone());
                     self.write_variable(*def_id, local);
+                    if !self.drop_scopes.is_empty() {
+                        self.local_decl_scope
+                            .insert(local, self.drop_scopes.len() - 1);
+                    }
                 }
             }
             HirStmt::Assign { def_id, expr, .. } => {
                 let rvalue = self.lower_expr(expr);
                 let local = self.read_variable(*def_id);
+                if let Some(old_df) = self.untrack_drop(local) {
+                    if self.body.blocks[self.current_block].terminator.is_none() {
+                        let op = self.drop_operand_for(local);
+                        self.body.blocks[self.current_block]
+                            .instructions
+                            .push(Instruction::Call(None, old_df, vec![op]));
+                    }
+                }
+                let resolved_ty = self.body.locals[local.0].ty.clone();
+                let new_drop = self.resolve_drop_fn_for_binding(expr, &resolved_ty);
                 self.body.blocks[self.current_block]
                     .instructions
                     .push(Instruction::Assign(local, rvalue));
+                if let Some(df) = new_drop {
+                    self.track_drop(local, df);
+                }
             }
             HirStmt::AssignTarget { target, expr, .. } => {
                 let val_rv = self.lower_expr(expr);
@@ -419,11 +627,83 @@ impl MirLowerer {
                     self.infer_expr_type(inner)
                 }
             }
-            HirExpr::Call(_, _, _, ret_ty) => ret_ty.clone(),
-            HirExpr::Block { ty, .. } => ty.clone(),
-            HirExpr::Given { ty, .. } => ty.clone(),
-            HirExpr::Branch { ty, .. } => ty.clone(),
-            HirExpr::Zone { ty, .. } => ty.clone(),
+            HirExpr::Call(callee, _, _, ret_ty) => {
+                if !matches!(ret_ty, Type::Error | Type::Var(_)) {
+                    ret_ty.clone()
+                } else if let HirExpr::Ident(name, _, callee_ty, _) = callee.as_ref() {
+                    if let Type::Function { ret: r, .. } = callee_ty {
+                        (**r).clone()
+                    } else if let Some(known) = Self::known_alloc_return_type(name) {
+                        known
+                    } else {
+                        ret_ty.clone()
+                    }
+                } else {
+                    ret_ty.clone()
+                }
+            }
+            HirExpr::Block { block, ty } => {
+                if !matches!(ty, Type::Error) {
+                    ty.clone()
+                } else {
+                    block
+                        .expr
+                        .as_ref()
+                        .map(|e| self.infer_expr_type(e))
+                        .unwrap_or(Type::Prim(PrimType::Void))
+                }
+            }
+            HirExpr::Given {
+                then_block,
+                else_expr,
+                ty,
+                ..
+            } => {
+                if !matches!(ty, Type::Error) {
+                    ty.clone()
+                } else {
+                    let then_ty = then_block
+                        .expr
+                        .as_ref()
+                        .map(|e| self.infer_expr_type(e))
+                        .unwrap_or(Type::Prim(PrimType::Void));
+                    if !matches!(
+                        then_ty,
+                        Type::Prim(PrimType::Void | PrimType::Never) | Type::Error
+                    ) {
+                        then_ty
+                    } else if let Some(el) = else_expr {
+                        self.infer_expr_type(el)
+                    } else {
+                        then_ty
+                    }
+                }
+            }
+            HirExpr::Branch { arms, ty, .. } => {
+                if !matches!(ty, Type::Error) {
+                    ty.clone()
+                } else {
+                    arms.iter()
+                        .map(|arm| self.infer_expr_type(&arm.body))
+                        .find(|t| {
+                            !matches!(
+                                t,
+                                Type::Prim(PrimType::Void | PrimType::Never) | Type::Error
+                            )
+                        })
+                        .unwrap_or(Type::Prim(PrimType::Void))
+                }
+            }
+            HirExpr::Zone { body, ty, .. } => {
+                if !matches!(ty, Type::Error) {
+                    ty.clone()
+                } else {
+                    body.expr
+                        .as_ref()
+                        .map(|e| self.infer_expr_type(e))
+                        .unwrap_or(Type::Prim(PrimType::Void))
+                }
+            }
             HirExpr::Raw(_, ty) => ty.clone(),
             HirExpr::Bind { ty, .. } => ty.clone(),
             HirExpr::Cascade { ty, .. } => ty.clone(),
@@ -801,6 +1081,18 @@ impl MirLowerer {
                         ));
                 }
 
+                let consuming = self.is_consuming_call(&callee_name);
+                for op in &operands {
+                    if let Operand::Copy(l) | Operand::Move(l) = op {
+                        let is_nominal_drop = matches!(
+                            self.body.locals.get(l.0).map(|d| &d.ty),
+                            Some(Type::Adt(d)) if self.drop_hooks.contains_key(d)
+                        );
+                        if consuming || is_nominal_drop {
+                            self.untrack_drop(*l);
+                        }
+                    }
+                }
                 if let Type::Prim(PrimType::Void) = ret_ty {
                     self.body.blocks[self.current_block]
                         .instructions
@@ -824,6 +1116,7 @@ impl MirLowerer {
                                 if name == &self.forge_name && *def_id == self.forge_def_id
                         ) && args.len() == self.param_defs.len()
                             && self.active_zones.is_empty()
+                            && !self.has_pending_drops()
                             && !(self.check_contracts
                                 && (!self.current_ensures.is_empty() || self.has_requires));
                         if is_self_tail_call {
@@ -878,10 +1171,16 @@ impl MirLowerer {
                         }
                     }
 
+                    let skip = match &op {
+                        Operand::Copy(l) | Operand::Move(l) => Some(*l),
+                        _ => None,
+                    };
+                    self.emit_drops_from_depth(0, skip);
                     self.body.blocks[self.current_block].terminator =
                         Some(Terminator::Return(Some(op)));
                     Rvalue::Use(Operand::Constant(Constant::Int(0)))
                 } else {
+                    self.emit_drops_from_depth(0, None);
                     self.body.blocks[self.current_block].terminator =
                         Some(Terminator::Return(None));
                     Rvalue::Use(Operand::Constant(Constant::Int(0)))
@@ -1034,7 +1333,8 @@ impl MirLowerer {
                     Some(Terminator::SwitchInt(cond_op, vec![(1, body_id)], exit_id));
 
                 self.current_block = body_id;
-                self.loop_stack.push((cond_id, exit_id));
+                self.loop_stack
+                    .push((cond_id, exit_id, self.drop_scopes.len()));
                 self.lower_block(body);
                 self.loop_stack.pop();
                 if self.body.blocks[self.current_block].terminator.is_none() {
@@ -1066,7 +1366,8 @@ impl MirLowerer {
                 self.body.blocks[self.current_block].terminator = Some(Terminator::Goto(body_id));
 
                 self.current_block = body_id;
-                self.loop_stack.push((body_id, exit_id));
+                self.loop_stack
+                    .push((body_id, exit_id, self.drop_scopes.len()));
                 self.lower_block(body);
                 self.loop_stack.pop();
                 if self.body.blocks[self.current_block].terminator.is_none() {
@@ -1160,7 +1461,8 @@ impl MirLowerer {
 
                 self.current_block = body_id;
                 self.active_each_vars.push((var.clone(), item_local));
-                self.loop_stack.push((cond_id, exit_id));
+                self.loop_stack
+                    .push((cond_id, exit_id, self.drop_scopes.len()));
                 self.lower_block(body);
                 self.loop_stack.pop();
                 self.active_each_vars.pop();
@@ -1178,7 +1480,8 @@ impl MirLowerer {
                 Rvalue::Use(Operand::Constant(Constant::Bool(false)))
             }
             HirExpr::Break => {
-                if let Some(&(_, exit_id)) = self.loop_stack.last() {
+                if let Some(&(_, exit_id, drop_depth)) = self.loop_stack.last() {
+                    self.emit_drops_from_depth(drop_depth, None);
                     self.body.blocks.add_edge(
                         self.current_block,
                         exit_id,
@@ -1190,7 +1493,8 @@ impl MirLowerer {
                 Rvalue::Use(Operand::Constant(Constant::Bool(false)))
             }
             HirExpr::Next => {
-                if let Some(&(continue_id, _)) = self.loop_stack.last() {
+                if let Some(&(continue_id, _, drop_depth)) = self.loop_stack.last() {
+                    self.emit_drops_from_depth(drop_depth, None);
                     self.body.blocks.add_edge(
                         self.current_block,
                         continue_id,
@@ -4473,5 +4777,431 @@ mod tests {
         );
         assert_eq!(MirLowerer::eval_hir_const_int(&div_u8_zero), None);
         assert_eq!(MirLowerer::eval_hir_const_int(&rem_u8_zero), None);
+    }
+
+    #[test]
+    fn test_v100_raii_drop_hooks_and_expr_type_inference() {
+        use izel_hir::{HirArm, HirBlock, HirExpr, HirForge, HirParam, HirStmt};
+        use izel_parser::ast::{Literal, Pattern};
+        use izel_resolve::DefId;
+        use izel_span::Span;
+        use izel_typeck::type_system::{Lifetime, PrimType, Type};
+
+        let sp = Span::dummy();
+        let mut lowerer = MirLowerer::new();
+        let shape_def = DefId(99001);
+        lowerer.register_drop_hook(shape_def, "Res_drop".to_string());
+
+        // Exercise track_drop when drop_scopes is empty
+        lowerer.track_drop(Local(0), "__izel_auto_free".to_string());
+
+        // Exercise infer_expr_type for Block, Given, Branch, Zone, Call
+        assert_eq!(
+            lowerer.infer_expr_type(&HirExpr::Block {
+                block: HirBlock {
+                    stmts: vec![],
+                    expr: Some(Box::new(HirExpr::Literal(Literal::Float(2.5)))),
+                    span: sp,
+                },
+                ty: Type::Error,
+            }),
+            Type::Prim(PrimType::F64)
+        );
+        assert_eq!(
+            lowerer.infer_expr_type(&HirExpr::Block {
+                block: HirBlock {
+                    stmts: vec![],
+                    expr: None,
+                    span: sp,
+                },
+                ty: Type::Error,
+            }),
+            Type::Prim(PrimType::Void)
+        );
+        assert_eq!(
+            lowerer.infer_expr_type(&HirExpr::Given {
+                cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
+                then_block: HirBlock {
+                    stmts: vec![],
+                    expr: Some(Box::new(HirExpr::Literal(Literal::Float(1.0)))),
+                    span: sp,
+                },
+                else_expr: Some(Box::new(HirExpr::Literal(Literal::Float(2.0)))),
+                ty: Type::Error,
+            }),
+            Type::Prim(PrimType::F64)
+        );
+        assert_eq!(
+            lowerer.infer_expr_type(&HirExpr::Given {
+                cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
+                then_block: HirBlock {
+                    stmts: vec![],
+                    expr: None,
+                    span: sp,
+                },
+                else_expr: Some(Box::new(HirExpr::Literal(Literal::Float(3.0)))),
+                ty: Type::Error,
+            }),
+            Type::Prim(PrimType::F64)
+        );
+        assert_eq!(
+            lowerer.infer_expr_type(&HirExpr::Given {
+                cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
+                then_block: HirBlock {
+                    stmts: vec![],
+                    expr: None,
+                    span: sp,
+                },
+                else_expr: None,
+                ty: Type::Error,
+            }),
+            Type::Prim(PrimType::Void)
+        );
+        assert_eq!(
+            lowerer.infer_expr_type(&HirExpr::Branch {
+                target: Box::new(HirExpr::Literal(Literal::Int(1))),
+                arms: vec![HirArm {
+                    pattern: Pattern::Wildcard,
+                    bindings: vec![],
+                    guard: None,
+                    body: HirExpr::Literal(Literal::Float(4.0)),
+                }],
+                ty: Type::Error,
+            }),
+            Type::Prim(PrimType::F64)
+        );
+        assert_eq!(
+            lowerer.infer_expr_type(&HirExpr::Branch {
+                target: Box::new(HirExpr::Literal(Literal::Int(1))),
+                arms: vec![],
+                ty: Type::Error,
+            }),
+            Type::Prim(PrimType::Void)
+        );
+        assert_eq!(
+            lowerer.infer_expr_type(&HirExpr::Zone {
+                name: "z".to_string(),
+                body: HirBlock {
+                    stmts: vec![],
+                    expr: Some(Box::new(HirExpr::Literal(Literal::Float(5.0)))),
+                    span: sp,
+                },
+                ty: Type::Error,
+            }),
+            Type::Prim(PrimType::F64)
+        );
+        assert_eq!(
+            lowerer.infer_expr_type(&HirExpr::Call(
+                Box::new(HirExpr::Ident(
+                    "concat".to_string(),
+                    DefId(1),
+                    Type::Error,
+                    sp
+                )),
+                vec![],
+                vec![],
+                Type::Error,
+            )),
+            Type::Prim(PrimType::Str)
+        );
+        assert_eq!(
+            lowerer.infer_expr_type(&HirExpr::Call(
+                Box::new(HirExpr::Ident(
+                    "vec_new".to_string(),
+                    DefId(2),
+                    Type::Error,
+                    sp
+                )),
+                vec![],
+                vec![],
+                Type::Error,
+            )),
+            Type::Pointer(Box::new(Type::Prim(PrimType::U8)), false, Lifetime::Static)
+        );
+        assert_eq!(
+            lowerer.infer_expr_type(&HirExpr::Call(
+                Box::new(HirExpr::Ident(
+                    "unknown_fn".to_string(),
+                    DefId(3),
+                    Type::Error,
+                    sp
+                )),
+                vec![],
+                vec![],
+                Type::Error,
+            )),
+            Type::Error
+        );
+
+        let s_def = DefId(99010);
+        let r_def = DefId(99011);
+        let forge = HirForge {
+            name: "raii_full".to_string(),
+            def_id: DefId(99020),
+            params: vec![HirParam {
+                name: "flag".to_string(),
+                def_id: DefId(99009),
+                ty: Type::Prim(PrimType::Bool),
+                default_value: None,
+                is_variadic: false,
+                span: sp,
+            }],
+            ret_type: Type::Prim(PrimType::Str),
+            body: Some(HirBlock {
+                stmts: vec![
+                    HirStmt::Let {
+                        name: "s".to_string(),
+                        def_id: s_def,
+                        ty: Type::Var(1),
+                        init: Some(HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "concat".to_string(),
+                                DefId(1),
+                                Type::Error,
+                                sp,
+                            )),
+                            vec![
+                                HirExpr::Literal(Literal::Str("a".to_string())),
+                                HirExpr::Literal(Literal::Str("b".to_string())),
+                            ],
+                            vec![],
+                            Type::Prim(PrimType::Str),
+                        )),
+                        span: sp,
+                    },
+                    HirStmt::Assign {
+                        def_id: s_def,
+                        expr: HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "to_upper".to_string(),
+                                DefId(4),
+                                Type::Error,
+                                sp,
+                            )),
+                            vec![HirExpr::Ident(
+                                "s".to_string(),
+                                s_def,
+                                Type::Prim(PrimType::Str),
+                                sp,
+                            )],
+                            vec![],
+                            Type::Prim(PrimType::Str),
+                        ),
+                        span: sp,
+                    },
+                    HirStmt::Let {
+                        name: "r".to_string(),
+                        def_id: r_def,
+                        ty: Type::Adt(shape_def),
+                        init: Some(HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "Res".to_string(),
+                                shape_def,
+                                Type::Adt(shape_def),
+                                sp,
+                            )),
+                            vec![HirExpr::Literal(Literal::Int(1))],
+                            vec![],
+                            Type::Adt(shape_def),
+                        )),
+                        span: sp,
+                    },
+                    HirStmt::Expr(HirExpr::Return(Some(Box::new(HirExpr::Ident(
+                        "s".to_string(),
+                        s_def,
+                        Type::Prim(PrimType::Str),
+                        sp,
+                    ))))),
+                ],
+                expr: None,
+                span: sp,
+            }),
+            requires: vec![],
+            ensures: vec![],
+            attributes: vec![],
+            name_span: sp,
+            span: sp,
+        };
+        let body = lowerer.lower_forge(&forge);
+        let all_calls: Vec<String> = body
+            .blocks
+            .node_weights()
+            .flat_map(|bb| bb.instructions.iter())
+            .filter_map(|i| match i {
+                Instruction::Call(_, name, _) => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(all_calls.contains(&"__izel_auto_free".to_string()));
+        assert!(all_calls.contains(&"Res_drop".to_string()));
+
+        // Additional Pillar 1+2 branch coverage: zone_new/strmap_new, move-on-let, init:None, consuming call, fn_ty Call
+        assert_eq!(
+            MirLowerer::auto_drop_fn_for_call("zone_new"),
+            Some("zone_free")
+        );
+        assert_eq!(
+            MirLowerer::auto_drop_fn_for_call("strmap_new"),
+            Some("strmap_free")
+        );
+        assert_eq!(
+            lowerer.infer_expr_type(&HirExpr::Call(
+                Box::new(HirExpr::Ident(
+                    "fn_val".to_string(),
+                    DefId(5),
+                    Type::Function {
+                        params: vec![],
+                        ret: Box::new(Type::Prim(PrimType::F64)),
+                        effects: izel_typeck::type_system::EffectSet::Concrete(vec![]),
+                    },
+                    sp,
+                )),
+                vec![],
+                vec![],
+                Type::Error,
+            )),
+            Type::Prim(PrimType::F64)
+        );
+        assert_eq!(
+            lowerer.infer_expr_type(&HirExpr::Call(
+                Box::new(HirExpr::Ident(
+                    "typed_fn".to_string(),
+                    DefId(6),
+                    Type::Error,
+                    sp
+                )),
+                vec![],
+                vec![],
+                Type::Prim(PrimType::Bool),
+            )),
+            Type::Prim(PrimType::Bool)
+        );
+
+        let a_def = DefId(99030);
+        let b_def = DefId(99031);
+        let c_def = DefId(99032);
+        let u_def = DefId(99033);
+        let r2_def = DefId(99034);
+        let forge2 = HirForge {
+            name: "raii_scope_and_moves".to_string(),
+            def_id: DefId(99040),
+            params: vec![],
+            ret_type: Type::Prim(PrimType::Void),
+            body: Some(HirBlock {
+                stmts: vec![
+                    HirStmt::Let {
+                        name: "u".to_string(),
+                        def_id: u_def,
+                        ty: Type::Prim(PrimType::I32),
+                        init: None,
+                        span: sp,
+                    },
+                    HirStmt::Let {
+                        name: "a".to_string(),
+                        def_id: a_def,
+                        ty: Type::Prim(PrimType::Str),
+                        init: Some(HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "concat".to_string(),
+                                DefId(1),
+                                Type::Error,
+                                sp,
+                            )),
+                            vec![
+                                HirExpr::Literal(Literal::Str("x".to_string())),
+                                HirExpr::Literal(Literal::Str("y".to_string())),
+                            ],
+                            vec![],
+                            Type::Prim(PrimType::Str),
+                        )),
+                        span: sp,
+                    },
+                    // Move owned local a -> b
+                    HirStmt::Let {
+                        name: "b".to_string(),
+                        def_id: b_def,
+                        ty: Type::Prim(PrimType::Str),
+                        init: Some(HirExpr::Ident(
+                            "a".to_string(),
+                            a_def,
+                            Type::Prim(PrimType::Str),
+                            sp,
+                        )),
+                        span: sp,
+                    },
+                    // Let with Type::Var and unknown call (exercises infer_rvalue_type fallback)
+                    HirStmt::Let {
+                        name: "c".to_string(),
+                        def_id: c_def,
+                        ty: Type::Var(2),
+                        init: Some(HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "unknown_fn".to_string(),
+                                DefId(3),
+                                Type::Error,
+                                sp,
+                            )),
+                            vec![],
+                            vec![],
+                            Type::Error,
+                        )),
+                        span: sp,
+                    },
+                    // Shape with drop hook passed to another function (moves/untracks)
+                    HirStmt::Let {
+                        name: "r2".to_string(),
+                        def_id: r2_def,
+                        ty: Type::Adt(shape_def),
+                        init: Some(HirExpr::Call(
+                            Box::new(HirExpr::Ident(
+                                "Res".to_string(),
+                                shape_def,
+                                Type::Adt(shape_def),
+                                sp,
+                            )),
+                            vec![HirExpr::Literal(Literal::Int(2))],
+                            vec![],
+                            Type::Adt(shape_def),
+                        )),
+                        span: sp,
+                    },
+                    HirStmt::Expr(HirExpr::Call(
+                        Box::new(HirExpr::Ident(
+                            "consume_res".to_string(),
+                            DefId(99050),
+                            Type::Error,
+                            sp,
+                        )),
+                        vec![HirExpr::Ident(
+                            "r2".to_string(),
+                            r2_def,
+                            Type::Adt(shape_def),
+                            sp,
+                        )],
+                        vec![],
+                        Type::Prim(PrimType::Void),
+                    )),
+                ],
+                expr: None,
+                span: sp,
+            }),
+            requires: vec![],
+            ensures: vec![],
+            attributes: vec![],
+            name_span: sp,
+            span: sp,
+        };
+        let body2 = lowerer.lower_forge(&forge2);
+        let calls2: Vec<String> = body2
+            .blocks
+            .node_weights()
+            .flat_map(|bb| bb.instructions.iter())
+            .filter_map(|i| match i {
+                Instruction::Call(_, name, _) => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(calls2.contains(&"__izel_auto_free".to_string()));
+        assert!(!calls2.contains(&"Res_drop".to_string()));
     }
 }
