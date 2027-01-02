@@ -337,8 +337,8 @@ forge map_remove_str(m: ptr, key: str) -> bool {
 }
 
 // Grow a heap-allocated Vec to at least `new_cap`, copying existing elements and freeing `v` on success.
-// Returns the new pointer (or `v` unchanged if already large enough). On invalid cap/OOM, returns `nil`
-// and leaves `v` allocated so the caller retains ownership (unlike `vec_push_grow`, which frees `v` on OOM).
+// Returns the new pointer (or `v` unchanged if already large enough). On invalid cap/OOM, frees `v` and
+// returns `nil` (matching `vec_push_grow` and MIR RAII ownership transfer).
 forge vec_reserve(v: ptr, new_cap: int) -> ptr {
     given v == nil {
         give vec_new(new_cap)
@@ -350,6 +350,7 @@ forge vec_reserve(v: ptr, new_cap: int) -> ptr {
     }
     let nv = vec_new(new_cap)
     given nv == nil {
+        free(v)
         give nil
     }
     let ~i = 0
@@ -386,10 +387,8 @@ forge vec_push_grow(v: ptr, val: int) -> ptr {
         given next_cap < 4 {
             next_cap = 4
         }
-        let old = cur
         cur = vec_reserve(cur, next_cap)
         given cur == nil {
-            free(old)
             give nil
         }
     }

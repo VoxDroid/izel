@@ -1,4 +1,4 @@
-# Izel API & Toolchain Reference (`v0.113.0`)
+# Izel API & Toolchain Reference (`v1.0.0`)
 
 This directory is the canonical landing page for the Izel compiler, toolchain, and standard library reference.
 
@@ -50,19 +50,19 @@ Native `Izel.toml` projects (and Cargo-layout projects) support:
 - `izel lint` — run `izel_lint` diagnostics across `src/`
 - `izel doc [--open]` — generate `target/doc/index.html` via `izel_doc`
 - `izel clean` — remove `target/` build artifacts
-- `izel add` / `izel remove` / `izel tree` / `izel lock` / `izel update` / `izel verify` / `izel audit` / `izel publish` / `izel repl` — manage dependencies, lockfiles, audits, registry publishing, and interactive REPL
+- `izel add` / `izel remove` / `izel tree` / `izel lock` / `izel update` / `izel verify` / `izel audit` / `izel publish` / `izel repl` — manage dependencies, regenerate/verify `Izel.lock`, run security audits, run local publish dry-run validation, and launch the interactive REPL
 
 ## 4. Standard Library (`std`) Index
 
-The 32 shipped standard-library modules under `std/*.iz` (`draw std/<module>`):
+The 47 shipped standard-library modules under `std/*.iz` (`draw std/<module>`):
 
 | Group | Modules |
 |-------|---------|
-| Core, Memory & Math | `std/bits`, `std/bytes`, `std/collections`, `std/math`, `std/mem`, `std/rand`, `std/str` |
-| I/O, OS & CLI | `std/args`, `std/env`, `std/fs`, `std/glob`, `std/io`, `std/path`, `std/process`, `std/tui` |
+| Core, Memory & Math | `std/bits`, `std/bytes`, `std/collections`, `std/graph`, `std/math`, `std/matrix`, `std/mem`, `std/rand`, `std/stats`, `std/str` |
+| I/O, OS, CLI & UI | `std/args`, `std/audio`, `std/color`, `std/env`, `std/fs`, `std/glob`, `std/image`, `std/io`, `std/log`, `std/path`, `std/process`, `std/tui`, `std/ui` |
 | Concurrency & Time | `std/datetime`, `std/sync`, `std/thread`, `std/time` |
 | Networking & Web | `std/http`, `std/ip`, `std/net`, `std/url` |
-| Encoding, Formats & Crypto | `std/base64`, `std/crypto`, `std/csv`, `std/hash`, `std/json`, `std/regex`, `std/semver`, `std/toml`, `std/uuid` |
+| Encoding, Formats, Storage & Crypto | `std/archive`, `std/base64`, `std/compress`, `std/crypto`, `std/csv`, `std/hash`, `std/ini`, `std/json`, `std/markdown`, `std/regex`, `std/semver`, `std/sql`, `std/toml`, `std/uuid`, `std/xml`, `std/yaml` |
 
 For full normative standard library signatures and language specification details, see:
 - `docs/spec/appendix-c-stdlib.md`

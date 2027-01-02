@@ -305,7 +305,7 @@ fn main() -> Result<()> {
             Some(izel_session::Command::Lsp | izel_session::Command::Fmt { .. })
         )
     {
-        println!("⬡ Izel Compiler (izelc) — Active Prototype Pipeline.");
+        println!("⬡ Izel Compiler (izelc) v1.0.0");
         println!("Creator: @VoxDroid <izeno.contact@gmail.com>");
         println!("Repository: https://github.com/VoxDroid/izel\n");
     }
@@ -824,6 +824,54 @@ fn main() -> Result<()> {
     }
     let mut mir_lowerer = izel_mir::lower::MirLowerer::new();
     mir_lowerer.check_contracts = session.options.contracts_checked();
+    {
+        fn register_scoped_drop_hooks(
+            items: &[izel_hir::HirItem],
+            parent_shapes: &std::collections::HashMap<String, izel_resolve::DefId>,
+            mir_lowerer: &mut izel_mir::lower::MirLowerer,
+        ) {
+            let mut local_shapes = parent_shapes.clone();
+            for item in items {
+                if let izel_hir::HirItem::Shape(sh) = item {
+                    local_shapes.insert(sh.name.clone(), sh.def_id);
+                }
+            }
+            for item in items {
+                match item {
+                    izel_hir::HirItem::Forge(f) => {
+                        if let Some(shape_name) = f.name.strip_suffix("_drop") {
+                            if let Some(&shape_def_id) = local_shapes.get(shape_name) {
+                                let valid_param = f.params.len() == 1
+                                    && matches!(
+                                        &f.params[0].ty,
+                                        izel_typeck::type_system::Type::Adt(def_id)
+                                            if *def_id == shape_def_id
+                                    );
+                                let valid_ret = matches!(
+                                    f.ret_type,
+                                    izel_typeck::type_system::Type::Prim(
+                                        izel_typeck::type_system::PrimType::Void
+                                    )
+                                );
+                                if valid_param && valid_ret {
+                                    mir_lowerer.register_drop_hook(shape_def_id, f.name.clone());
+                                }
+                            }
+                        }
+                    }
+                    izel_hir::HirItem::Ward(w) => {
+                        register_scoped_drop_hooks(&w.items, &local_shapes, mir_lowerer);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        register_scoped_drop_hooks(
+            &hir_module.items,
+            &std::collections::HashMap::new(),
+            &mut mir_lowerer,
+        );
+    }
     let mut borrow_checker = izel_borrow::BorrowChecker::new();
     let mut mir_bodies = std::collections::HashMap::new();
 

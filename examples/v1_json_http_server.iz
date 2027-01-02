@@ -1,0 +1,84 @@
+// Izel v1.0.0 Dogfood App #3: JSON HTTP Server + Multi-Request Loopback Client (automatic RAII)
+draw std/io
+draw std/net
+draw std/http
+draw std/json
+draw std/str
+
+forge main() -> int {
+    let srv = net_tcp_listen("127.0.0.1:0")
+    given srv <= 0 {
+        println("listen failed")
+        give 1
+    }
+    let port = net_tcp_local_port(srv)
+    let ~handled = 0
+    let ~req_idx = 0
+
+    while req_idx < 3 {
+        let client = net_tcp_connect_port("127.0.0.1", port, 2000)
+        let peer = net_tcp_accept(srv, 2000)
+        given client <= 0 || peer <= 0 {
+            net_tcp_close(srv)
+            give 1
+        }
+        let req_payload = given req_idx == 0 {
+            "GET /api/status HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        } else given req_idx == 1 {
+            "GET /api/health HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        } else {
+            "POST /api/missing HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        }
+        let wrote = net_tcp_write(client, req_payload)
+        given wrote <= 0 {
+            net_tcp_close(peer)
+            net_tcp_close(client)
+            net_tcp_close(srv)
+            give 1
+        }
+        let raw_req = net_tcp_read(peer, 1024, 2000)
+
+        let ~sent = 0
+        given starts_with(raw_req, "GET /api/status ") {
+            let body = json_obj_wrap(json_obj_join(
+                json_kv_str("engine", "izel-1.0"),
+                json_kv_int("ok", 1)
+            ))
+            sent = http_json_response(peer, 200, body)
+        } else given starts_with(raw_req, "GET /api/health ") {
+            let body = json_obj_wrap(json_kv_str("status", "healthy"))
+            sent = http_json_response(peer, 200, body)
+        } else {
+            let body = json_obj_wrap(json_kv_str("error", "not_found"))
+            sent = http_json_response(peer, 404, body)
+        }
+        given sent <= 0 {
+            net_tcp_close(peer)
+            net_tcp_close(client)
+            net_tcp_close(srv)
+            give 1
+        }
+
+        let raw_resp = net_tcp_read(client, 2048, 2000)
+        net_tcp_close(peer)
+        net_tcp_close(client)
+
+        let resp_code = http_status_code(raw_resp)
+        let resp_body = http_body(raw_resp)
+        given req_idx == 0 && resp_code == 200 && eq(json_get_str(resp_body, "engine"), "izel-1.0") {
+            handled += 1
+        } else given req_idx == 1 && resp_code == 200 && eq(json_get_str(resp_body, "status"), "healthy") {
+            handled += 1
+        } else given req_idx == 2 && resp_code == 404 && eq(json_get_str(resp_body, "error"), "not_found") {
+            handled += 1
+        }
+        req_idx += 1
+    }
+
+    net_tcp_close(srv)
+    println("JSON HTTP SERVER OK")
+    given handled == 3 {
+        give 0
+    }
+    give 1
+}

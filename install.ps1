@@ -1,7 +1,7 @@
 # Izel Programming Language one-line installer for Windows (x86_64)
 # Usage:
 #   irm https://raw.githubusercontent.com/VoxDroid/izel/main/install.ps1 | iex
-#   .\install.ps1 -Version v0.119.0
+#   .\install.ps1 -Version v1.0.0
 
 param(
     [string]$Version = "",
@@ -15,7 +15,7 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     throw "InstallDir cannot be empty or whitespace."
 }
 if ($Version -and $Version -notmatch '^(latest|[vV]?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$') {
-    throw "Invalid -Version value: '$Version'. Expected e.g. v0.119.0 or latest."
+    throw "Invalid -Version value: '$Version'. Expected e.g. v1.0.0 or latest."
 }
 if ($Version -and $Version -ne "latest") {
     $Version = "v" + ($Version -replace '^[vV]', '')
@@ -171,7 +171,21 @@ try {
                 throw "Expected binary '$Exe' not found in extracted archive ($StageDir)"
             }
         }
-        foreach ($Exe in @("izelc.exe", "izel.exe")) {
+        $LibSrc = Join-Path $StageDir "lib"
+        $LibDst = Join-Path $InstallDir "lib"
+        $LibNew = Join-Path $InstallDir "lib.new"
+        $LibOld = Join-Path $InstallDir "lib.old"
+        if (Test-Path $LibSrc) {
+            if (Test-Path $LibNew) { Remove-Item $LibNew -Recurse -Force }
+            Copy-Item $LibSrc $LibNew -Recurse -Force
+        }
+        $BinsToSwap = @("izelc.exe", "izel.exe")
+        $LldSrc = Join-Path (Join-Path $StageDir "bin") "lld-link.exe"
+        if (Test-Path $LldSrc) {
+            Copy-Item $LldSrc (Join-Path $BinDir "lld-link.exe.new") -Force
+            $BinsToSwap += "lld-link.exe"
+        }
+        foreach ($Exe in $BinsToSwap) {
             $Dst = Join-Path $BinDir $Exe
             $DstOld = Join-Path $BinDir ($Exe + ".old")
             $DstNew = Join-Path $BinDir ($Exe + ".new")
@@ -185,10 +199,15 @@ try {
             if (Test-Path $StdDst) { Move-Item $StdDst $StdOld -Force }
             Move-Item $StdNew $StdDst -Force
         }
+        if (Test-Path $LibNew) {
+            if (Test-Path $LibOld) { Remove-Item $LibOld -Recurse -Force }
+            if (Test-Path $LibDst) { Move-Item $LibDst $LibOld -Force }
+            Move-Item $LibNew $LibDst -Force
+        }
     } catch {
         function Restore-IzelBinaries {
             param([string]$TargetBinDir, [string[]]$SwappedBins)
-            foreach ($Exe in @("izelc.exe", "izel.exe")) {
+            foreach ($Exe in @("izelc.exe", "izel.exe", "lld-link.exe")) {
                 $Dst = Join-Path $TargetBinDir $Exe
                 $DstOld = Join-Path $TargetBinDir ($Exe + ".old")
                 $DstNew = Join-Path $TargetBinDir ($Exe + ".new")
@@ -206,13 +225,16 @@ try {
                 try { if (Test-Path $DstNew) { Remove-Item $DstNew -Force } } catch { Write-Warning "Cleanup of staged ${Exe} failed: $_" }
             }
         }
+        try { if ((-not (Test-Path $LibDst)) -and (Test-Path $LibOld)) { Move-Item $LibOld $LibDst -Force } } catch { Write-Warning "Rollback of lib directory failed: $_" }
+        try { if (Test-Path $LibNew) { Remove-Item $LibNew -Recurse -Force } } catch { Write-Warning "Cleanup of staged lib directory failed: $_" }
         try { if ((-not (Test-Path $StdDst)) -and (Test-Path $StdOld)) { Move-Item $StdOld $StdDst -Force } } catch { Write-Warning "Rollback of std directory failed: $_" }
         try { if (Test-Path $StdNew) { Remove-Item $StdNew -Recurse -Force } } catch { Write-Warning "Cleanup of staged std directory failed: $_" }
         Restore-IzelBinaries -TargetBinDir $BinDir -SwappedBins $InstalledBins
         throw
     }
+    try { if (Test-Path $LibOld) { Remove-Item $LibOld -Recurse -Force } } catch { Write-Warning "Cleanup of previous lib backup failed: $_" }
     try { if (Test-Path $StdOld) { Remove-Item $StdOld -Recurse -Force } } catch { Write-Warning "Cleanup of previous std backup failed: $_" }
-    foreach ($Exe in @("izelc.exe", "izel.exe")) {
+    foreach ($Exe in @("izelc.exe", "izel.exe", "lld-link.exe")) {
         $DstOld = Join-Path $BinDir ($Exe + ".old")
         try { if (Test-Path $DstOld) { Remove-Item $DstOld -Force } } catch { Write-Warning "Cleanup of previous ${Exe} backup failed: $_" }
     }

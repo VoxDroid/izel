@@ -4,7 +4,7 @@ use clap::Parser;
 use std::path::PathBuf;
 
 /// Frozen C-ABI runtime compatibility version for pre-1.0 / 1.0 release candidates.
-pub const IZEL_RUNTIME_ABI_VERSION: &str = "1.0.0-rc1";
+pub const IZEL_RUNTIME_ABI_VERSION: &str = "1.0.0";
 
 /// Normative language freeze specification identifier.
 pub const IZEL_LANGUAGE_FREEZE_SPEC: &str = "izel-2026-v1.0-freeze";

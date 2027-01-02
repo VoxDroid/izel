@@ -288,7 +288,7 @@ forge ui_x11_button_press() -> int { give 4 }
 forge ui_x11_expose() -> int { give 12 }
 forge ui_x11_configure_notify() -> int { give 22 }
 
-// --- Native Win32 & X11 Windowing, DPI Scaling, Canvas & Button-Grid Helpers (v0.119.0) ---
+// --- Native Win32 & X11 Windowing, DPI Scaling, Canvas & Button-Grid Helpers ---
 
 forge ui_dpi_scale(px: int, dpi: int) -> int {
     given dpi <= 0 { give px }
@@ -339,4 +339,52 @@ forge ui_x11_button_press_mask() -> int { give 4 }
 forge ui_x11_structure_notify_mask() -> int { give 131072 }
 forge ui_x11_default_event_mask() -> int {
     give ui_x11_exposure_mask() | ui_x11_key_press_mask() | ui_x11_button_press_mask() | ui_x11_structure_notify_mask()
+}
+
+// =============================================================================
+// v1.0.0 Cross-Platform Headless Software Framebuffer & Event Canvas API
+// (alongside the native Win32/X11 FFI bridge helpers above).
+// =============================================================================
+
+@intrinsic("ui_window_open")
+forge ui_window_open(title: str, width: int, height: int) -> int
+
+@intrinsic("ui_window_clear")
+forge ui_window_clear(win: int, color_xrgb: int) -> int
+
+@intrinsic("ui_window_fill_rect")
+forge ui_window_fill_rect(win: int, x: int, y: int, w: int, h: int, color_xrgb: int) -> int
+
+@intrinsic("ui_window_draw_text")
+forge ui_window_draw_text(win: int, x: int, y: int, text: str, color_xrgb: int) -> int
+
+@intrinsic("ui_window_present")
+forge ui_window_present(win: int) -> int
+
+@intrinsic("ui_window_push_event")
+forge ui_window_push_event(win: int, kind: int, a: int, b: int) -> int
+
+@intrinsic("ui_window_poll_event")
+forge ui_window_poll_event(win: int) -> i64
+
+@intrinsic("ui_window_get_pixel")
+forge ui_window_get_pixel(win: int, x: int, y: int) -> int
+
+@intrinsic("ui_window_close")
+forge ui_window_close(win: int) -> int
+
+forge ui_win_event_kind(ev: i64) -> int {
+    give ((ev >> 48) & 65535) as int
+}
+
+forge ui_win_event_x(ev: i64) -> int {
+    let v = ((ev >> 24) & 16777215) as int
+    given v >= 8388608 { give v - 16777216 }
+    give v
+}
+
+forge ui_win_event_y(ev: i64) -> int {
+    let v = (ev & 16777215) as int
+    given v >= 8388608 { give v - 16777216 }
+    give v
 }

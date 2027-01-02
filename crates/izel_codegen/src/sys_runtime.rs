@@ -21,6 +21,7 @@ const MAX_IO_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TIMEOUT_MS: u64 = 60_000;
 const MAX_THREAD_ITERS: i32 = 1_000_000;
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_str_slice(s: *const c_char, start: i32, end: i32) -> *mut c_char {
     let Some(st) = c_ptr_to_string(s) else {
         return alloc_runtime_string("");
@@ -36,6 +37,7 @@ pub extern "C" fn izel_str_slice(s: *const c_char, start: i32, end: i32) -> *mut
     alloc_runtime_string(&slice)
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_str_concat(a: *const c_char, b: *const c_char) -> *mut c_char {
     let sa = c_ptr_to_string(a).unwrap_or_default();
     let sb = c_ptr_to_string(b).unwrap_or_default();
@@ -45,11 +47,13 @@ pub extern "C" fn izel_str_concat(a: *const c_char, b: *const c_char) -> *mut c_
     alloc_runtime_string(&out)
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_str_trim(s: *const c_char) -> *mut c_char {
     let st = c_ptr_to_string(s).unwrap_or_default();
     alloc_runtime_string(st.trim())
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_str_replace(
     s: *const c_char,
     from: *const c_char,
@@ -64,11 +68,13 @@ pub extern "C" fn izel_str_replace(
     alloc_runtime_string(&st.replace(&f, &t))
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_str_to_lower(s: *const c_char) -> *mut c_char {
     let st = c_ptr_to_string(s).unwrap_or_default();
     alloc_runtime_string(&st.to_lowercase())
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_str_to_upper(s: *const c_char) -> *mut c_char {
     let st = c_ptr_to_string(s).unwrap_or_default();
     alloc_runtime_string(&st.to_uppercase())
@@ -264,6 +270,7 @@ fn read_sync() -> std::sync::RwLockReadGuard<'static, SyncRegistry> {
 // Filesystem expansion intrinsics (`std/fs`)
 // ============================================================================
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_fs_mkdir_all(path: *const c_char) -> i32 {
     let Some(p) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -339,6 +346,7 @@ fn is_safe_remove_dir_target(p: &str) -> bool {
     true
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_fs_remove_dir_all(path: *const c_char) -> i32 {
     let Some(p) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -361,6 +369,7 @@ pub extern "C" fn izel_fs_remove_dir_all(path: *const c_char) -> i32 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_fs_rename(from: *const c_char, to: *const c_char) -> i32 {
     let (Some(src), Some(dst)) = (c_ptr_to_string(from), c_ptr_to_string(to)) else {
         set_io_last_status(-1);
@@ -382,6 +391,7 @@ pub extern "C" fn izel_fs_rename(from: *const c_char, to: *const c_char) -> i32 
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_fs_copy(from: *const c_char, to: *const c_char) -> i64 {
     let (Some(src), Some(dst)) = (c_ptr_to_string(from), c_ptr_to_string(to)) else {
         set_io_last_status(-1);
@@ -403,6 +413,7 @@ pub extern "C" fn izel_fs_copy(from: *const c_char, to: *const c_char) -> i64 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_fs_file_size(path: *const c_char) -> i64 {
     let Some(p) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -424,6 +435,7 @@ pub extern "C" fn izel_fs_file_size(path: *const c_char) -> i64 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_fs_is_dir(path: *const c_char) -> i32 {
     let Some(p) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -441,6 +453,7 @@ pub extern "C" fn izel_fs_is_dir(path: *const c_char) -> i32 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_fs_is_file(path: *const c_char) -> i32 {
     let Some(p) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -458,6 +471,7 @@ pub extern "C" fn izel_fs_is_file(path: *const c_char) -> i32 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_fs_mtime_secs(path: *const c_char) -> i64 {
     let Some(p) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -485,6 +499,7 @@ pub extern "C" fn izel_fs_mtime_secs(path: *const c_char) -> i64 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_fs_temp_dir() -> *mut c_char {
     set_io_last_status(0);
     let dir = std::env::temp_dir();
@@ -496,6 +511,7 @@ pub extern "C" fn izel_fs_temp_dir() -> *mut c_char {
 // Networking intrinsics (`std/net`: TCP & UDP)
 // ============================================================================
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_net_tcp_listen(addr: *const c_char) -> i32 {
     let Some(addr_str) = c_ptr_to_string(addr) else {
         set_io_last_status(-1);
@@ -536,6 +552,7 @@ pub extern "C" fn izel_net_tcp_listen(addr: *const c_char) -> i32 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_net_tcp_local_port(handle: i32) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -612,6 +629,7 @@ fn poll_fd_ready(fd: libc::c_int, poll_ms: libc::c_int) -> std::io::Result<bool>
     poll_rc_to_result(rc, pfd.revents)
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -839,6 +857,7 @@ fn tcp_connect_str(addr_str: &str, timeout_ms: i32) -> i32 {
     tcp_connect_addrs(&addrs, timeout_ms)
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_net_tcp_connect(addr: *const c_char, timeout_ms: i32) -> i32 {
     let Some(addr_str) = c_ptr_to_string(addr) else {
         set_io_last_status(-1);
@@ -855,6 +874,7 @@ fn format_host_port(host: &str, port: i32) -> String {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_net_tcp_connect_port(
     host: *const c_char,
     port: i32,
@@ -993,6 +1013,7 @@ fn tcp_write_checked(handle: i32, bytes: &[u8], byte_len_opt: Option<i32>, timeo
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_net_tcp_write(handle: i32, data: *const c_char) -> i32 {
     let Some(payload) = c_ptr_to_string(data) else {
         set_io_last_status(-1);
@@ -1008,6 +1029,7 @@ fn raw_bytes_from_ptr<'a>(data: *const u8, len: i32) -> Option<&'a [u8]> {
     Some(unsafe { std::slice::from_raw_parts(data, len as usize) })
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_net_tcp_write_bytes(
     handle: i32,
     data: *const u8,
@@ -1132,6 +1154,7 @@ fn read_tcp_raw_bytes(handle: i32, max_bytes: i32, timeout_ms: i32) -> Option<Ve
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_net_tcp_read(handle: i32, max_bytes: i32, timeout_ms: i32) -> *mut c_char {
     match read_tcp_raw_bytes(handle, max_bytes, timeout_ms) {
         Some(bytes) => alloc_runtime_string(&String::from_utf8_lossy(&bytes)),
@@ -1140,6 +1163,7 @@ pub extern "C" fn izel_net_tcp_read(handle: i32, max_bytes: i32, timeout_ms: i32
 }
 
 /// Binary-safe TCP read returning exact lowercase hex bytes without UTF-8 lossy replacement.
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_net_tcp_read_hex(
     handle: i32,
     max_bytes: i32,
@@ -1158,6 +1182,7 @@ pub extern "C" fn izel_net_tcp_read_hex(
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_net_tcp_close(handle: i32) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1183,6 +1208,7 @@ pub extern "C" fn izel_net_tcp_close(handle: i32) -> i32 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_net_udp_bind(addr: *const c_char) -> i32 {
     let Some(addr_str) = c_ptr_to_string(addr) else {
         set_io_last_status(-1);
@@ -1212,6 +1238,7 @@ pub extern "C" fn izel_net_udp_bind(addr: *const c_char) -> i32 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_net_udp_local_port(handle: i32) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1278,6 +1305,7 @@ fn udp_send_to_str(handle: i32, addr_str: &str, payload: &str) -> i32 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_net_udp_send_to(
     handle: i32,
     addr: *const c_char,
@@ -1294,6 +1322,7 @@ pub extern "C" fn izel_net_udp_send_to(
     udp_send_to_str(handle, &addr_str, &payload)
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_net_udp_send_to_port(
     handle: i32,
     host: *const c_char,
@@ -1396,6 +1425,7 @@ fn net_udp_recv_bytes(handle: i32, max_bytes: i32, timeout_ms: i32) -> Option<Ve
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_net_udp_recv(handle: i32, max_bytes: i32, timeout_ms: i32) -> *mut c_char {
     match net_udp_recv_bytes(handle, max_bytes, timeout_ms) {
         Some(bytes) => {
@@ -1406,6 +1436,7 @@ pub extern "C" fn izel_net_udp_recv(handle: i32, max_bytes: i32, timeout_ms: i32
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_net_udp_recv_hex(
     handle: i32,
     max_bytes: i32,
@@ -1424,6 +1455,7 @@ pub extern "C" fn izel_net_udp_recv_hex(
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_net_udp_close(handle: i32) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1444,6 +1476,7 @@ pub extern "C" fn izel_net_udp_close(handle: i32) -> i32 {
 // Sync intrinsics (`std/sync`: Atomics, Mutex, Channels)
 // ============================================================================
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_sync_atomic_new(initial: i64) -> i32 {
     let mut reg = lock_sync();
     {
@@ -1457,6 +1490,7 @@ pub extern "C" fn izel_sync_atomic_new(initial: i64) -> i32 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_sync_atomic_load(handle: i32) -> i64 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1478,6 +1512,7 @@ pub extern "C" fn izel_sync_atomic_load(handle: i32) -> i64 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_sync_atomic_store(handle: i32, val: i64) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1500,6 +1535,7 @@ pub extern "C" fn izel_sync_atomic_store(handle: i32, val: i64) -> i32 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_sync_atomic_fetch_add(handle: i32, delta: i64) -> i64 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1521,6 +1557,7 @@ pub extern "C" fn izel_sync_atomic_fetch_add(handle: i32, delta: i64) -> i64 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_sync_atomic_cas(handle: i32, expected: i64, desired: i64) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1548,6 +1585,7 @@ pub extern "C" fn izel_sync_atomic_cas(handle: i32, expected: i64, desired: i64)
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_sync_atomic_free(handle: i32) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1564,6 +1602,7 @@ pub extern "C" fn izel_sync_atomic_free(handle: i32) -> i32 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_sync_mutex_new(initial: i64) -> i32 {
     let mut reg = lock_sync();
     {
@@ -1577,6 +1616,7 @@ pub extern "C" fn izel_sync_mutex_new(initial: i64) -> i32 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_sync_mutex_get(handle: i32) -> i64 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1599,6 +1639,7 @@ pub extern "C" fn izel_sync_mutex_get(handle: i32) -> i64 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_sync_mutex_set(handle: i32, val: i64) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1622,6 +1663,7 @@ pub extern "C" fn izel_sync_mutex_set(handle: i32, val: i64) -> i32 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_sync_mutex_add(handle: i32, delta: i64) -> i64 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1645,6 +1687,7 @@ pub extern "C" fn izel_sync_mutex_add(handle: i32, delta: i64) -> i64 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_sync_mutex_free(handle: i32) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1661,6 +1704,7 @@ pub extern "C" fn izel_sync_mutex_free(handle: i32) -> i32 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_sync_chan_new() -> i32 {
     let (tx, rx) = mpsc::channel();
     let mut reg = lock_sync();
@@ -1675,6 +1719,7 @@ pub extern "C" fn izel_sync_chan_new() -> i32 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_sync_chan_send(handle: i32, val: i64) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1702,6 +1747,7 @@ pub extern "C" fn izel_sync_chan_send(handle: i32, val: i64) -> i32 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_sync_chan_recv(handle: i32, timeout_ms: i32) -> i64 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1736,6 +1782,7 @@ pub extern "C" fn izel_sync_chan_recv(handle: i32, timeout_ms: i32) -> i64 {
     }
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_sync_chan_free(handle: i32) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1756,6 +1803,7 @@ pub extern "C" fn izel_sync_chan_free(handle: i32) -> i32 {
 // Thread intrinsics (`std/thread`)
 // ============================================================================
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_thread_available_parallelism() -> i32 {
     set_io_last_status(0);
     std::thread::available_parallelism()
@@ -1764,6 +1812,7 @@ pub extern "C" fn izel_thread_available_parallelism() -> i32 {
         .min(i32::MAX as usize) as i32
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_thread_current_id() -> i64 {
     static NEXT_TID: AtomicI64 = AtomicI64::new(1);
     thread_local! {
@@ -1773,11 +1822,13 @@ pub extern "C" fn izel_thread_current_id() -> i64 {
     THIS_TID.with(|id| *id)
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_thread_yield() {
     set_io_last_status(0);
     std::thread::yield_now();
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_thread_sleep_ms(ms: i32) -> i32 {
     if ms < 0 {
         set_io_last_status(-1);
@@ -1789,6 +1840,7 @@ pub extern "C" fn izel_thread_sleep_ms(ms: i32) -> i32 {
     0
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_thread_spawn_add(atomic_handle: i32, delta: i64, iterations: i32) -> i32 {
     if atomic_handle <= 0 || !(0..=MAX_THREAD_ITERS).contains(&iterations) {
         set_io_last_status(-1);
@@ -1832,6 +1884,7 @@ pub extern "C" fn izel_thread_spawn_add(atomic_handle: i32, delta: i64, iteratio
     id
 }
 
+#[cfg_attr(izel_rt_static, no_mangle)]
 pub extern "C" fn izel_thread_join(handle: i32) -> i64 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1858,6 +1911,621 @@ pub extern "C" fn izel_thread_join(handle: i32) -> i64 {
             set_io_last_status(-1);
             0
         }
+    }
+}
+
+// =============================================================================
+// Pillar 3 (v1.0.0): OS-Native HTTPS/TLS Transport & Native 2D UI Window/Canvas
+// =============================================================================
+
+const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
+fn has_http_ctl_or_nul(s: &str) -> bool {
+    s.bytes().any(|b| b < 0x20 || b == 0x7F)
+}
+
+fn is_valid_http_method(method: &str) -> bool {
+    if method.is_empty() || method.starts_with('-') {
+        return false;
+    }
+    method.bytes().all(|b| {
+        b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'!' | b'#'
+                    | b'$'
+                    | b'%'
+                    | b'&'
+                    | b'\''
+                    | b'*'
+                    | b'+'
+                    | b'-'
+                    | b'.'
+                    | b'^'
+                    | b'_'
+                    | b'`'
+                    | b'|'
+                    | b'~'
+            )
+    })
+}
+
+fn parse_http_url(url: &str) -> Option<(String, u16, String)> {
+    if has_http_ctl_or_nul(url)
+        || url
+            .as_bytes()
+            .get(..7)
+            .is_none_or(|prefix| !prefix.eq_ignore_ascii_case(b"http://"))
+    {
+        return None;
+    }
+    let rest = &url[7..];
+    let split_idx = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..split_idx];
+    let after = &rest[split_idx..];
+    if authority.is_empty()
+        || !authority.is_ascii()
+        || authority.contains(' ')
+        || authority.contains('@')
+        || authority.contains('\\')
+    {
+        return None;
+    }
+    let without_frag = after.split('#').next().unwrap_or("");
+    let path = if without_frag.is_empty() {
+        "/".to_string()
+    } else if without_frag.starts_with('?') {
+        format!("/{without_frag}")
+    } else {
+        without_frag.to_string()
+    };
+    let (host, port) = if let Some(after_open) = authority.strip_prefix('[') {
+        let close_idx = after_open.find(']')?;
+        let ipv6_inner = &after_open[..close_idx];
+        if ipv6_inner.parse::<std::net::Ipv6Addr>().is_err() {
+            return None;
+        }
+        let tail = &after_open[close_idx + 1..];
+        let port = if tail.is_empty() {
+            80u16
+        } else {
+            let p_str = tail.strip_prefix(':')?;
+            if !p_str.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            p_str.parse::<u16>().ok()?
+        };
+        (format!("[{ipv6_inner}]"), port)
+    } else {
+        if authority.contains(']') {
+            return None;
+        }
+        match authority.rfind(':') {
+            Some(idx) => {
+                let p_str = &authority[idx + 1..];
+                if !p_str.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                let p = p_str.parse::<u16>().ok()?;
+                (authority[..idx].to_string(), p)
+            }
+            None => (authority.to_string(), 80u16),
+        }
+    };
+    if host.is_empty() || port == 0 {
+        return None;
+    }
+    Some((host, port, path))
+}
+
+fn format_http_host_header(host: &str, port: u16) -> String {
+    if port == 80 {
+        host.to_string()
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+fn http_plaintext_request(
+    method: &str,
+    url: &str,
+    body: &str,
+    content_type: &str,
+    timeout_ms: u64,
+) -> Option<String> {
+    if !is_valid_http_method(method)
+        || has_http_ctl_or_nul(content_type)
+        || has_http_ctl_or_nul(url)
+    {
+        return None;
+    }
+    let (host, port, path) = parse_http_url(url)?;
+    let addr = format!("{host}:{port}");
+    let sock_addr = std::net::ToSocketAddrs::to_socket_addrs(&addr)
+        .ok()
+        .and_then(|mut it| it.next())?;
+    let timeout = Duration::from_millis(timeout_ms);
+    let mut stream = TcpStream::connect_timeout(&sock_addr, timeout).ok()?;
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    let host_header = format_http_host_header(&host, port);
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: izel/1.0\r\nConnection: close\r\n"
+    );
+    if !content_type.is_empty() {
+        req.push_str(&format!("Content-Type: {content_type}\r\n"));
+    }
+    if !body.is_empty() {
+        req.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
+    req.push_str("\r\n");
+    req.push_str(body);
+    let mut buf = Vec::new();
+    stream
+        .write_all(req.as_bytes())
+        .and_then(|()| {
+            stream
+                .take((MAX_HTTP_RESPONSE_BYTES + 1) as u64)
+                .read_to_end(&mut buf)
+        })
+        .ok()?;
+    if buf.len() > MAX_HTTP_RESPONSE_BYTES {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+fn https_os_tls_request(
+    method: &str,
+    url: &str,
+    body: &str,
+    content_type: &str,
+    timeout_ms: u64,
+) -> Option<String> {
+    if !is_valid_http_method(method)
+        || has_http_ctl_or_nul(url)
+        || has_http_ctl_or_nul(content_type)
+    {
+        return None;
+    }
+    #[cfg(test)]
+    let tool = std::env::var("IZEL_HTTPS_TOOL").unwrap_or_else(|_| "curl".to_string());
+    #[cfg(not(test))]
+    let tool = "curl".to_string();
+    let max_time = format!("{:.3}", (timeout_ms.max(1)) as f64 / 1000.0);
+    let mut cmd = std::process::Command::new(tool);
+    cmd.arg("--silent")
+        .arg("--show-error")
+        .arg("--include")
+        .arg("--proto")
+        .arg("=https")
+        .arg("--proto-redir")
+        .arg("=https")
+        .arg("--tlsv1.2")
+        .arg("--max-time")
+        .arg(&max_time)
+        .arg("-X")
+        .arg(method);
+    if !content_type.is_empty() {
+        cmd.arg("-H").arg(format!("Content-Type: {content_type}"));
+    }
+    if !body.is_empty() {
+        cmd.arg("--data-binary").arg("@-");
+        cmd.stdin(std::process::Stdio::piped());
+    } else {
+        cmd.stdin(std::process::Stdio::null());
+    }
+    cmd.stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    cmd.arg("--").arg(url);
+    let mut child = cmd.spawn().ok()?;
+    let writer = if !body.is_empty() {
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        let payload = body.as_bytes().to_vec();
+        Some(std::thread::spawn(move || {
+            let _ = stdin.write_all(&payload);
+        }))
+    } else {
+        None
+    };
+    let mut buf = Vec::new();
+    let stdout = child.stdout.take().expect("piped stdout");
+    let _ = stdout
+        .take((MAX_HTTP_RESPONSE_BYTES + 1) as u64)
+        .read_to_end(&mut buf);
+    if buf.len() > MAX_HTTP_RESPONSE_BYTES {
+        let _ = child.kill();
+        let _ = child.wait();
+        if let Some(h) = writer {
+            let _ = h.join();
+        }
+        return None;
+    }
+    if let Some(h) = writer {
+        let _ = h.join();
+    }
+    if !child.wait().is_ok_and(|s| s.success()) {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// Executes an HTTP or OS-native TLS HTTPS request and returns the raw HTTP response
+/// (status line + headers + `\r\n\r\n` + body) as a heap-allocated C string.
+/// Returns `""` and sets `io_last_status(-1)` on invalid input or transport failure.
+#[cfg_attr(izel_rt_static, no_mangle)]
+pub extern "C" fn izel_net_https_request(
+    method: *const c_char,
+    url: *const c_char,
+    body: *const c_char,
+    content_type: *const c_char,
+    timeout_ms: i32,
+) -> *mut c_char {
+    let Some(method_s) = c_ptr_to_string(method) else {
+        set_io_last_status(-1);
+        return alloc_runtime_string("");
+    };
+    let Some(url_s) = c_ptr_to_string(url) else {
+        set_io_last_status(-1);
+        return alloc_runtime_string("");
+    };
+    let body_s = c_ptr_to_string(body).unwrap_or_default();
+    let ct_s = c_ptr_to_string(content_type).unwrap_or_default();
+    if !is_valid_http_method(&method_s)
+        || url_s.is_empty()
+        || has_http_ctl_or_nul(&url_s)
+        || has_http_ctl_or_nul(&ct_s)
+    {
+        set_io_last_status(-1);
+        return alloc_runtime_string("");
+    }
+    let clamped_ms = if timeout_ms <= 0 {
+        5000u64
+    } else {
+        (timeout_ms as u64).min(MAX_TIMEOUT_MS)
+    };
+    let resp = if url_s
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+    {
+        http_plaintext_request(&method_s, &url_s, &body_s, &ct_s, clamped_ms)
+    } else if url_s
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    {
+        https_os_tls_request(&method_s, &url_s, &body_s, &ct_s, clamped_ms)
+    } else {
+        None
+    };
+    match resp {
+        Some(text) => {
+            set_io_last_status(0);
+            alloc_runtime_string(&text)
+        }
+        None => {
+            set_io_last_status(-1);
+            alloc_runtime_string("")
+        }
+    }
+}
+
+const MAX_UI_WINDOWS: usize = 64;
+const MAX_UI_DIM: i32 = 4096;
+const MAX_UI_TOTAL_BYTES: usize = 256 * 1024 * 1024;
+const MAX_UI_EVENTS: usize = 4096;
+
+struct UiWindowState {
+    width: usize,
+    height: usize,
+    pixels: Vec<u32>,
+    events: std::collections::VecDeque<(i32, i32, i32)>,
+    frames: u64,
+}
+
+#[derive(Default)]
+struct UiRegistry {
+    next_id: i32,
+    windows: HashMap<i32, UiWindowState>,
+}
+
+fn ui_registry() -> &'static Mutex<UiRegistry> {
+    static REG: OnceLock<Mutex<UiRegistry>> = OnceLock::new();
+    REG.get_or_init(|| Mutex::new(UiRegistry::default()))
+}
+
+fn lock_ui() -> std::sync::MutexGuard<'static, UiRegistry> {
+    ui_registry()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn glyph_5x7(ch: u8) -> [u8; 7] {
+    match ch.to_ascii_uppercase() {
+        b' ' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+        b'!' => [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
+        b'"' => [0x0A, 0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00],
+        b'#' => [0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A],
+        b'$' => [0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04],
+        b'%' => [0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03],
+        b'&' => [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D],
+        b'\'' => [0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00],
+        b'(' => [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
+        b')' => [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+        b'*' => [0x00, 0x15, 0x0E, 0x1F, 0x0E, 0x15, 0x00],
+        b'+' => [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
+        b',' => [0x00, 0x00, 0x00, 0x00, 0x0C, 0x04, 0x08],
+        b'-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+        b'.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+        b'/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+        b'0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+        b'1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        b'2' => [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+        b'3' => [0x1F, 0x02, 0x04, 0x06, 0x01, 0x11, 0x0E],
+        b'4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+        b'5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+        b'6' => [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+        b'7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        b'8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+        b'9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+        b':' => [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00],
+        b';' => [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x04, 0x08],
+        b'<' => [0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02],
+        b'=' => [0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00],
+        b'>' => [0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08],
+        b'?' => [0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04],
+        b'@' => [0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E],
+        b'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        b'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+        b'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+        b'D' => [0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E],
+        b'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+        b'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+        b'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+        b'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        b'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        b'J' => [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C],
+        b'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+        b'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+        b'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+        b'N' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+        b'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        b'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+        b'Q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+        b'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+        b'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+        b'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        b'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        b'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        b'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+        b'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+        b'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+        b'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+        b'[' => [0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E],
+        b'\\' => [0x10, 0x08, 0x08, 0x04, 0x02, 0x02, 0x01],
+        b']' => [0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E],
+        b'^' => [0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00],
+        b'_' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F],
+        b'`' => [0x08, 0x04, 0x02, 0x00, 0x00, 0x00, 0x00],
+        b'{' => [0x02, 0x04, 0x04, 0x08, 0x04, 0x04, 0x02],
+        b'|' => [0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        b'}' => [0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08],
+        b'~' => [0x00, 0x00, 0x08, 0x15, 0x02, 0x00, 0x00],
+        _ => [0x1F, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x1F],
+    }
+}
+
+#[cfg_attr(izel_rt_static, no_mangle)]
+pub extern "C" fn izel_ui_window_open(title: *const c_char, width: i32, height: i32) -> i32 {
+    if c_ptr_to_string(title).is_none()
+        || width <= 0
+        || height <= 0
+        || width > MAX_UI_DIM
+        || height > MAX_UI_DIM
+    {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let new_bytes = w
+        .saturating_mul(h)
+        .saturating_mul(std::mem::size_of::<u32>());
+    let mut reg = lock_ui();
+    if reg.windows.len() >= MAX_UI_WINDOWS {
+        set_io_last_status(-1);
+        return -1;
+    }
+    let current_bytes: usize = reg
+        .windows
+        .values()
+        .map(|win| win.pixels.len().saturating_mul(std::mem::size_of::<u32>()))
+        .sum();
+    if current_bytes.saturating_add(new_bytes) > MAX_UI_TOTAL_BYTES {
+        set_io_last_status(-1);
+        return -1;
+    }
+    reg.next_id = reg.next_id.wrapping_add(1);
+    while reg.next_id <= 0 || reg.windows.contains_key(&reg.next_id) {
+        reg.next_id = if reg.next_id <= 0 {
+            1
+        } else {
+            reg.next_id.wrapping_add(1)
+        };
+    }
+    let id = reg.next_id;
+    reg.windows.insert(
+        id,
+        UiWindowState {
+            width: w,
+            height: h,
+            pixels: vec![0u32; w * h],
+            events: std::collections::VecDeque::new(),
+            frames: 0,
+        },
+    );
+    set_io_last_status(0);
+    id
+}
+
+#[cfg_attr(izel_rt_static, no_mangle)]
+pub extern "C" fn izel_ui_window_clear(win: i32, color_xrgb: i32) -> i32 {
+    let mut reg = lock_ui();
+    let Some(w) = reg.windows.get_mut(&win) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    let c = (color_xrgb as u32) & 0x00FF_FFFF;
+    w.pixels.fill(c);
+    set_io_last_status(0);
+    0
+}
+
+#[cfg_attr(izel_rt_static, no_mangle)]
+pub extern "C" fn izel_ui_window_fill_rect(
+    win: i32,
+    x: i32,
+    y: i32,
+    rw: i32,
+    rh: i32,
+    color_xrgb: i32,
+) -> i32 {
+    let mut reg = lock_ui();
+    let Some(w) = reg.windows.get_mut(&win) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if rw <= 0 || rh <= 0 {
+        set_io_last_status(0);
+        return 0;
+    }
+    let x0 = x.max(0) as usize;
+    let y0 = y.max(0) as usize;
+    let x1 = (x.saturating_add(rw)).max(0).min(w.width as i32) as usize;
+    let y1 = (y.saturating_add(rh)).max(0).min(w.height as i32) as usize;
+    let c = (color_xrgb as u32) & 0x00FF_FFFF;
+    for py in y0..y1 {
+        let row = py * w.width;
+        for px in x0..x1 {
+            w.pixels[row + px] = c;
+        }
+    }
+    set_io_last_status(0);
+    0
+}
+
+#[cfg_attr(izel_rt_static, no_mangle)]
+pub extern "C" fn izel_ui_window_draw_text(
+    win: i32,
+    x: i32,
+    y: i32,
+    text: *const c_char,
+    color_xrgb: i32,
+) -> i32 {
+    let Some(s) = c_ptr_to_string(text) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    let mut reg = lock_ui();
+    let Some(w) = reg.windows.get_mut(&win) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    let c = (color_xrgb as u32) & 0x00FF_FFFF;
+    let mut cx = x;
+    for b in s.bytes() {
+        let glyph = glyph_5x7(b);
+        for (gy, bits) in glyph.iter().enumerate() {
+            if let Some(py) = y.checked_add(gy as i32) {
+                if py >= 0 && (py as usize) < w.height {
+                    for gx in 0..5 {
+                        if (bits & (1 << (4 - gx))) != 0 {
+                            if let Some(px) = cx.checked_add(gx) {
+                                if px >= 0 && (px as usize) < w.width {
+                                    w.pixels[(py as usize) * w.width + (px as usize)] = c;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        cx = cx.saturating_add(6);
+    }
+    set_io_last_status(0);
+    0
+}
+
+#[cfg_attr(izel_rt_static, no_mangle)]
+pub extern "C" fn izel_ui_window_present(win: i32) -> i32 {
+    let mut reg = lock_ui();
+    let Some(w) = reg.windows.get_mut(&win) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    w.frames = w.frames.saturating_add(1);
+    set_io_last_status(0);
+    w.frames.min(i32::MAX as u64) as i32
+}
+
+#[cfg_attr(izel_rt_static, no_mangle)]
+pub extern "C" fn izel_ui_window_push_event(win: i32, kind: i32, a: i32, b: i32) -> i32 {
+    let mut reg = lock_ui();
+    let Some(w) = reg.windows.get_mut(&win) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if w.events.len() >= MAX_UI_EVENTS {
+        set_io_last_status(-1);
+        return -1;
+    }
+    w.events.push_back((kind, a, b));
+    set_io_last_status(0);
+    0
+}
+
+#[cfg_attr(izel_rt_static, no_mangle)]
+pub extern "C" fn izel_ui_window_poll_event(win: i32) -> i64 {
+    let mut reg = lock_ui();
+    let Some(w) = reg.windows.get_mut(&win) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    set_io_last_status(0);
+    match w.events.pop_front() {
+        Some((kind, a, b)) => {
+            let k = ((kind as u64) & 0xFFFF) << 48;
+            let x = ((a as u64) & 0x00FF_FFFF) << 24;
+            let y = (b as u64) & 0x00FF_FFFF;
+            (k | x | y) as i64
+        }
+        None => 0,
+    }
+}
+
+#[cfg_attr(izel_rt_static, no_mangle)]
+pub extern "C" fn izel_ui_window_get_pixel(win: i32, x: i32, y: i32) -> i32 {
+    let reg = lock_ui();
+    let Some(w) = reg.windows.get(&win) else {
+        set_io_last_status(-1);
+        return -1;
+    };
+    if x < 0 || y < 0 || (x as usize) >= w.width || (y as usize) >= w.height {
+        set_io_last_status(-1);
+        return -1;
+    }
+    set_io_last_status(0);
+    w.pixels[(y as usize) * w.width + (x as usize)] as i32
+}
+
+#[cfg_attr(izel_rt_static, no_mangle)]
+pub extern "C" fn izel_ui_window_close(win: i32) -> i32 {
+    let mut reg = lock_ui();
+    if reg.windows.remove(&win).is_some() {
+        set_io_last_status(0);
+        0
+    } else {
+        set_io_last_status(-1);
+        -1
     }
 }
 
@@ -3447,5 +4115,482 @@ mod v0292_sys_runtime_tests {
         let padded = std::ffi::CString::new(format!("  {}  ", tmp.display())).unwrap();
         assert_eq!(izel_fs_remove_dir_all(padded.as_ptr()), 0);
         assert!(!tmp.exists());
+    }
+    #[test]
+    fn test_v100_pillar3_https_and_ui_runtime_full_coverage() {
+        use std::ffi::c_void;
+        use std::ptr;
+        unsafe extern "C" {
+            fn free(ptr: *mut c_void);
+        }
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        // 1. parse_http_url edge cases
+        assert!(parse_http_url("ftp://x").is_none());
+        assert!(parse_http_url("http://").is_none());
+        assert!(parse_http_url("http://:80/a").is_none());
+        assert!(parse_http_url("http://host:notaport/a").is_none());
+        assert_eq!(
+            parse_http_url("http://example.com"),
+            Some(("example.com".to_string(), 80, "/".to_string()))
+        );
+        assert_eq!(
+            parse_http_url("http://127.0.0.1:8080/api"),
+            Some(("127.0.0.1".to_string(), 8080, "/api".to_string()))
+        );
+
+        // 2. izel_net_https_request invalid args & schemes
+        let c_empty = CString::new("").unwrap();
+        let c_get = CString::new("GET").unwrap();
+        let c_post = CString::new("POST").unwrap();
+        let c_bad_scheme = CString::new("ftp://example.com").unwrap();
+        let c_ct = CString::new("application/json").unwrap();
+        let c_body = CString::new("{\"ok\":true}").unwrap();
+        for p in [
+            izel_net_https_request(
+                ptr::null(),
+                c_bad_scheme.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                0,
+            ),
+            izel_net_https_request(c_get.as_ptr(), ptr::null(), ptr::null(), ptr::null(), 0),
+            izel_net_https_request(
+                c_empty.as_ptr(),
+                c_bad_scheme.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                0,
+            ),
+            izel_net_https_request(
+                c_get.as_ptr(),
+                c_empty.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                0,
+            ),
+            izel_net_https_request(
+                c_get.as_ptr(),
+                c_bad_scheme.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                1000,
+            ),
+        ] {
+            let s = unsafe { CStr::from_ptr(p).to_string_lossy().into_owned() };
+            unsafe { free(p as *mut c_void) };
+            assert_eq!(s, "");
+        }
+
+        // 3. Real local HTTP/1.1 loopback round-trip (POST with body + content-type)
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let srv = std::thread::spawn(move || {
+            if let Ok((mut sock, _)) = listener.accept() {
+                let mut req_buf = [0u8; 512];
+                let _ = sock.read(&mut req_buf);
+                let _ = sock.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"pong\":1}",
+                );
+            }
+        });
+        let url_http = CString::new(format!("http://127.0.0.1:{port}/ping")).unwrap();
+        let resp_ptr = izel_net_https_request(
+            c_post.as_ptr(),
+            url_http.as_ptr(),
+            c_body.as_ptr(),
+            c_ct.as_ptr(),
+            2000,
+        );
+        let resp_s = unsafe { CStr::from_ptr(resp_ptr).to_string_lossy().into_owned() };
+        unsafe { free(resp_ptr as *mut c_void) };
+        srv.join().unwrap();
+        assert!(resp_s.contains("200 OK") && resp_s.contains("{\"pong\":1}"));
+
+        // Plaintext HTTP GET with empty body & content-type + parse/resolve/connect failure paths
+        let listener2 = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port2 = listener2.local_addr().unwrap().port();
+        let srv2 = std::thread::spawn(move || {
+            if let Ok((mut sock, _)) = listener2.accept() {
+                let mut req_buf = [0u8; 256];
+                let _ = sock.read(&mut req_buf);
+                let _ = sock.write_all(b"HTTP/1.1 200 OK\r\n\r\nok");
+            }
+        });
+        let url_get = CString::new(format!("http://127.0.0.1:{port2}/empty")).unwrap();
+        let p_get = izel_net_https_request(
+            c_get.as_ptr(),
+            url_get.as_ptr(),
+            c_empty.as_ptr(),
+            c_empty.as_ptr(),
+            2000,
+        );
+        unsafe { free(p_get as *mut c_void) };
+        srv2.join().unwrap();
+
+        for bad_url in ["http://", "http://bad host:80/", "http://127.0.0.1:1/fail"] {
+            let c_u = CString::new(bad_url).unwrap();
+            let p_fail =
+                izel_net_https_request(c_get.as_ptr(), c_u.as_ptr(), ptr::null(), ptr::null(), 200);
+            unsafe { free(p_fail as *mut c_void) };
+        }
+
+        // 4. HTTPS OS-TLS path via IZEL_HTTPS_TOOL mock (success + non-zero exit + missing binary)
+        let url_https = CString::new("https://example.com/v1").unwrap();
+        std::env::set_var("IZEL_HTTPS_TOOL", "echo");
+        let p_https_ok = izel_net_https_request(
+            c_post.as_ptr(),
+            url_https.as_ptr(),
+            c_body.as_ptr(),
+            c_ct.as_ptr(),
+            0,
+        );
+        let s_https_ok = unsafe { CStr::from_ptr(p_https_ok).to_string_lossy().into_owned() };
+        unsafe { free(p_https_ok as *mut c_void) };
+        assert!(s_https_ok.contains("https://example.com/v1"));
+
+        std::env::set_var("IZEL_HTTPS_TOOL", "false");
+        let p_https_err = izel_net_https_request(
+            c_get.as_ptr(),
+            url_https.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            1000,
+        );
+        unsafe { free(p_https_err as *mut c_void) };
+
+        std::env::set_var("IZEL_HTTPS_TOOL", "/nonexistent-izel-tls-tool");
+        let p_https_missing = izel_net_https_request(
+            c_get.as_ptr(),
+            url_https.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            1000,
+        );
+        unsafe { free(p_https_missing as *mut c_void) };
+        std::env::remove_var("IZEL_HTTPS_TOOL");
+        let url_https_dead = CString::new("https://127.0.0.1:1/").unwrap();
+        let p_https_default = izel_net_https_request(
+            c_get.as_ptr(),
+            url_https_dead.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            50,
+        );
+        unsafe { free(p_https_default as *mut c_void) };
+
+        // 5. Native 2D UI window/canvas/event-loop full branch coverage
+        let c_title = CString::new("Izel Calc").unwrap();
+        assert_eq!(izel_ui_window_open(ptr::null(), 100, 100), -1);
+        assert_eq!(izel_ui_window_open(c_title.as_ptr(), 0, 100), -1);
+        assert_eq!(izel_ui_window_open(c_title.as_ptr(), 100, 0), -1);
+        assert_eq!(izel_ui_window_open(c_title.as_ptr(), 5000, 100), -1);
+        assert_eq!(izel_ui_window_open(c_title.as_ptr(), 100, 5000), -1);
+
+        assert_eq!(izel_ui_window_clear(99999, 0), -1);
+        assert_eq!(izel_ui_window_fill_rect(99999, 0, 0, 10, 10, 0), -1);
+        assert_eq!(
+            izel_ui_window_draw_text(99999, 0, 0, c_title.as_ptr(), 0),
+            -1
+        );
+        assert_eq!(izel_ui_window_present(99999), -1);
+        assert_eq!(izel_ui_window_push_event(99999, 1, 2, 3), -1);
+        assert_eq!(izel_ui_window_poll_event(99999), -1);
+        assert_eq!(izel_ui_window_get_pixel(99999, 0, 0), -1);
+        assert_eq!(izel_ui_window_close(99999), -1);
+
+        // CRLF, control char, and invalid method rejection
+        for bad_method in ["-GET", "GET HTTP/1.1", "GET\r\n", "GET\x7f"] {
+            assert!(
+                http_plaintext_request(bad_method, "http://127.0.0.1:80/", "", "", 100).is_none()
+            );
+            assert!(
+                https_os_tls_request(bad_method, "https://example.com/", "", "", 100).is_none()
+            );
+        }
+        assert!(
+            http_plaintext_request("GET", "http://127.0.0.1:80/\r\nX: 1", "", "", 100).is_none()
+        );
+        assert!(http_plaintext_request(
+            "GET",
+            "http://127.0.0.1:80/",
+            "",
+            "text/plain\r\nX: 1",
+            100
+        )
+        .is_none());
+        assert!(https_os_tls_request("GET", "https://example.com/\nfoo", "", "", 100).is_none());
+        assert!(
+            https_os_tls_request("GET", "https://example.com/", "", "text/plain\x00", 100)
+                .is_none()
+        );
+
+        // URL parsing: IPv6, query-without-slash, fragment stripping, case-insensitive scheme
+        assert_eq!(
+            parse_http_url("http://[::1]:8080/api"),
+            Some(("[::1]".to_string(), 8080, "/api".to_string()))
+        );
+        assert_eq!(
+            parse_http_url("http://[::1]/api"),
+            Some(("[::1]".to_string(), 80, "/api".to_string()))
+        );
+        assert_eq!(
+            parse_http_url("http://example.com?foo=bar"),
+            Some(("example.com".to_string(), 80, "/?foo=bar".to_string()))
+        );
+        assert_eq!(
+            parse_http_url("HTTP://example.com/a?b=1#frag"),
+            Some(("example.com".to_string(), 80, "/a?b=1".to_string()))
+        );
+        assert_eq!(
+            parse_http_url("http://example.com#frag"),
+            Some(("example.com".to_string(), 80, "/".to_string()))
+        );
+        assert_eq!(parse_http_url("http://[]/"), None);
+
+        // Full printable ASCII glyph coverage (no fallback hollow box)
+        let fallback_box = [0x1F, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x1F];
+        for ch in b' '..=b'~' {
+            assert_ne!(glyph_5x7(ch), fallback_box, "missing glyph for {ch:?}");
+        }
+
+        let win = izel_ui_window_open(c_title.as_ptr(), 64, 48);
+        assert!(win > 0);
+        assert_eq!(izel_ui_window_clear(win, 0x112233), 0);
+        assert_eq!(izel_ui_window_get_pixel(win, 0, 0), 0x112233);
+        assert_eq!(izel_ui_window_get_pixel(win, -1, 0), -1);
+        assert_eq!(izel_ui_window_get_pixel(win, 0, -1), -1);
+        assert_eq!(izel_ui_window_get_pixel(win, 64, 0), -1);
+        assert_eq!(izel_ui_window_get_pixel(win, 0, 48), -1);
+
+        assert_eq!(izel_ui_window_fill_rect(win, 0, 0, 0, 5, 0xFFFFFF), 0);
+        assert_eq!(izel_ui_window_fill_rect(win, 0, 0, 5, 0, 0xFFFFFF), 0);
+        assert_eq!(izel_ui_window_fill_rect(win, 4, 4, 10, 10, 0xAABBCC), 0);
+        assert_eq!(izel_ui_window_get_pixel(win, 5, 5), 0xAABBCC);
+
+        assert_eq!(
+            izel_ui_window_draw_text(win, 0, 0, ptr::null(), 0xFFFFFF),
+            -1
+        );
+        let c_all = CString::new("0123456789+-*/=. Az").unwrap();
+        assert_eq!(
+            izel_ui_window_draw_text(win, 2, 2, c_all.as_ptr(), 0xFFFFFF),
+            0
+        );
+        assert_eq!(
+            izel_ui_window_draw_text(win, -10, -10, c_all.as_ptr(), 0xFFFFFF),
+            0
+        );
+        assert_eq!(
+            izel_ui_window_draw_text(win, -2, 46, c_all.as_ptr(), 0xFFFFFF),
+            0
+        );
+        assert_eq!(izel_ui_window_present(win), 1);
+
+        assert_eq!(izel_ui_window_poll_event(win), 0);
+        assert_eq!(izel_ui_window_push_event(win, 1, 120, 240), 0);
+        let ev = izel_ui_window_poll_event(win);
+        assert_eq!((ev >> 48) & 0xFFFF, 1);
+        assert_eq!((ev >> 24) & 0x00FF_FFFF, 120);
+        assert_eq!(ev & 0x00FF_FFFF, 240);
+
+        // Negative coordinate packing + 24-bit sign-extension round-trip
+        assert_eq!(izel_ui_window_push_event(win, 2, -15, -42), 0);
+        let neg_ev = izel_ui_window_poll_event(win);
+        let raw_x = (neg_ev >> 24) & 0x00FF_FFFF;
+        let raw_y = neg_ev & 0x00FF_FFFF;
+        assert_eq!(
+            if raw_x >= 8_388_608 {
+                raw_x - 16_777_216
+            } else {
+                raw_x
+            },
+            -15
+        );
+        assert_eq!(
+            if raw_y >= 8_388_608 {
+                raw_y - 16_777_216
+            } else {
+                raw_y
+            },
+            -42
+        );
+
+        // Event queue cap branch
+        for _ in 0..MAX_UI_EVENTS {
+            assert_eq!(izel_ui_window_push_event(win, 1, 0, 0), 0);
+        }
+        assert_eq!(izel_ui_window_push_event(win, 1, 0, 0), -1);
+        assert_eq!(izel_ui_window_close(win), 0);
+
+        // Window cap branch
+        let mut wins = Vec::new();
+        for _ in 0..MAX_UI_WINDOWS {
+            wins.push(izel_ui_window_open(c_title.as_ptr(), 8, 8));
+        }
+        assert_eq!(izel_ui_window_open(c_title.as_ptr(), 8, 8), -1);
+        for w in wins {
+            assert_eq!(izel_ui_window_close(w), 0);
+        }
+
+        // Cover parse_http_url IPv6 error branches, port 80 host header, fallback glyph,
+        // read timeout error propagation, MAX_UI_TOTAL_BYTES cap, and next_id wrap/collision.
+        assert!(parse_http_url("http://[::1/path").is_none());
+        assert!(parse_http_url("http://[::1]abc/path").is_none());
+        assert!(parse_http_url("http://[::1]:notaport/path").is_none());
+        assert!(parse_http_url("http://[]/path").is_none());
+        assert!(parse_http_url("http://host\r\n/").is_none());
+        assert!(parse_http_url("http").is_none());
+        let bad_u_ctl = CString::new("http://127.0.0.1/\r\n").unwrap();
+        let bad_ct_ctl = CString::new("text/plain\r\n").unwrap();
+        let ok_u = CString::new("http://127.0.0.1/").unwrap();
+        let ok_m = CString::new("GET").unwrap();
+        let empty_c = CString::new("").unwrap();
+        let p_bad_u = izel_net_https_request(
+            ok_m.as_ptr(),
+            bad_u_ctl.as_ptr(),
+            empty_c.as_ptr(),
+            empty_c.as_ptr(),
+            500,
+        );
+        assert_eq!(c_ptr_to_string(p_bad_u).as_deref(), Some(""));
+        let p_bad_ct = izel_net_https_request(
+            ok_m.as_ptr(),
+            ok_u.as_ptr(),
+            empty_c.as_ptr(),
+            bad_ct_ctl.as_ptr(),
+            500,
+        );
+        assert_eq!(c_ptr_to_string(p_bad_ct).as_deref(), Some(""));
+        assert_eq!(format_http_host_header("example.com", 80), "example.com");
+        assert_eq!(
+            format_http_host_header("example.com", 8080),
+            "example.com:8080"
+        );
+        assert_eq!(glyph_5x7(0x01), [0x1F, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x1F]);
+        if let Ok(stall_listener) = std::net::TcpListener::bind("127.0.0.1:0") {
+            let stall_port = stall_listener.local_addr().unwrap().port();
+            let stall_t = std::thread::spawn(move || {
+                if let Ok((_sock, _)) = stall_listener.accept() {
+                    std::thread::sleep(std::time::Duration::from_millis(80));
+                }
+            });
+            assert!(http_plaintext_request(
+                "GET",
+                &format!("http://127.0.0.1:{stall_port}/stall"),
+                "",
+                "",
+                15
+            )
+            .is_none());
+            let _ = stall_t.join();
+        }
+        let mut big_wins = Vec::new();
+        for _ in 0..4 {
+            let bw = izel_ui_window_open(c_title.as_ptr(), 4096, 4096);
+            assert!(bw > 0);
+            big_wins.push(bw);
+        }
+        assert_eq!(izel_ui_window_open(c_title.as_ptr(), 4096, 4096), -1);
+        {
+            let mut reg = lock_ui();
+            reg.next_id = i32::MAX;
+        }
+        assert_eq!(izel_ui_window_close(big_wins.pop().unwrap()), 0);
+        let w_wrap = izel_ui_window_open(c_title.as_ptr(), 8, 8);
+        assert!(w_wrap > 0);
+        {
+            let mut reg = lock_ui();
+            reg.next_id = w_wrap - 1;
+        }
+        let w_collide = izel_ui_window_open(c_title.as_ptr(), 8, 8);
+        assert!(w_collide > 0 && w_collide != w_wrap);
+        assert_eq!(izel_ui_window_close(w_collide), 0);
+        assert_eq!(izel_ui_window_close(w_wrap), 0);
+        // Exercise parse_http_url '@', '\', and port 0 guards
+        assert!(parse_http_url("http://user@127.0.0.1/").is_none());
+        assert!(parse_http_url("http://127.0.0.1\\evil/").is_none());
+        assert!(parse_http_url("http://127.0.0.1:0/").is_none());
+        assert!(http_plaintext_request("GET", "http://999.999.999.999:80/", "", "", 50).is_none());
+        // Exercise draw_text i32::MAX overflow guard
+        let w_ovf = izel_ui_window_open(c_title.as_ptr(), 8, 8);
+        assert!(w_ovf > 0);
+        let c_hi = CString::new("A").unwrap();
+        assert_eq!(
+            izel_ui_window_draw_text(w_ovf, i32::MAX, i32::MAX, c_hi.as_ptr(), 0xFFFFFF),
+            0
+        );
+        assert_eq!(
+            izel_ui_window_draw_text(w_ovf, i32::MAX, 0, c_hi.as_ptr(), 0xFFFFFF),
+            0
+        );
+        assert_eq!(izel_ui_window_close(w_ovf), 0);
+        // Exercise plaintext HTTP MAX_HTTP_RESPONSE_BYTES overflow rejection
+        {
+            let big_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let big_port = big_listener.local_addr().unwrap().port();
+            let big_t = std::thread::spawn(move || {
+                if let Ok((mut s, _)) = big_listener.accept() {
+                    let mut req = [0u8; 512];
+                    let _ = s.read(&mut req);
+                    let chunk = vec![b'a'; 65536];
+                    for _ in 0..((MAX_HTTP_RESPONSE_BYTES / 65536) + 2) {
+                        let _ = s.write_all(&chunk);
+                    }
+                }
+            });
+            assert!(http_plaintext_request(
+                "GET",
+                &format!("http://127.0.0.1:{big_port}/big"),
+                "",
+                "",
+                2000
+            )
+            .is_none());
+            let _ = big_t.join();
+        }
+        // Exercise HTTPS curl MAX_HTTP_RESPONSE_BYTES overflow kill path
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let ovf_script =
+                std::env::temp_dir().join(format!("izel_fake_curl_ovf_{}.sh", std::process::id()));
+            std::fs::write(
+                &ovf_script,
+                format!(
+                    "#!/bin/sh\ndd if=/dev/zero bs=65536 count={} 2>/dev/null | tr '\\0' 'a'\n",
+                    (MAX_HTTP_RESPONSE_BYTES / 65536) + 2
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&ovf_script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::env::set_var("IZEL_HTTPS_TOOL", &ovf_script);
+            assert!(https_os_tls_request("GET", "https://127.0.0.1/big", "", "", 2000).is_none());
+            assert!(https_os_tls_request(
+                "POST",
+                "https://127.0.0.1/big",
+                "payload-body",
+                "text/plain",
+                2000
+            )
+            .is_none());
+            std::env::remove_var("IZEL_HTTPS_TOOL");
+            let _ = std::fs::remove_file(&ovf_script);
+        }
+        // Fix Wave #3: invalid handle with empty rect must return -1 before short-circuit
+        assert_eq!(izel_ui_window_fill_rect(999999, 0, 0, 0, 0, 0), -1);
+        assert_eq!(izel_ui_window_fill_rect(999999, 0, 0, -5, 10, 0), -1);
+        // Fix Wave #3: hardened parse_http_url checks (IPv6, stray ']', non-digit port, non-ASCII)
+        assert!(parse_http_url("http://[not-ipv6]/").is_none());
+        assert!(parse_http_url("http://[::1]:+80/").is_none());
+        assert!(parse_http_url("http://foo]bar/").is_none());
+        assert!(parse_http_url("http://example.com:+80/").is_none());
+        assert!(parse_http_url("http://h\u{00e9}llo.com/").is_none());
+        assert!(parse_http_url("http://[::1]:99999/").is_none());
+        assert!(parse_http_url("http://example.com:99999/").is_none());
+        for bw in big_wins {
+            assert_eq!(izel_ui_window_close(bw), 0);
+        }
     }
 }

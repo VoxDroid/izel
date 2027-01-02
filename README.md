@@ -15,9 +15,9 @@
 
 ---
 
-**Izel** is a statically typed, ahead-of-time compiled systems programming language implemented in Rust, targeting **LLVM 17** and **WebAssembly**. It unifies lexical algebraic effect rows, zero-cost proof-carrying witnesses, and deterministic region-scoped zone arenas in a single 22-crate compiler toolchain.
+**Izel** is a statically typed, ahead-of-time compiled systems programming language implemented in Rust, targeting **LLVM 17** and **WebAssembly**. It unifies lexical algebraic effect rows, zero-cost proof-carrying witnesses, and deterministic region-scoped zone arenas in a 22-crate Rust compiler workspace plus standalone `izel_rt` static runtime crate.
 
-**[Website](https://voxdroid.github.io/izel/)** &middot; **[The Izel Book](https://voxdroid.github.io/izel/docs/)** &middot; **[Normative Spec](https://voxdroid.github.io/izel/spec/)** &middot; **[35 Examples](https://voxdroid.github.io/izel/examples/)** &middot; **[WASM Playground](https://voxdroid.github.io/izel/playground/)** &middot; **[Roadmap to v1.0](docs/ROADMAP_TO_V1.md)** &middot; **[Research Monograph (v0.4.0 PDF)](https://voxdroid.github.io/izel/papers/Izel_Technical_Monograph_v0.4.0.pdf)** &middot; **[Monograph (v0.4.0 DOCX)](https://voxdroid.github.io/izel/papers/Izel_Technical_Monograph_v0.4.0.docx)**
+**[Website](https://voxdroid.github.io/izel/)** &middot; **[The Izel Book](https://voxdroid.github.io/izel/docs/)** &middot; **[Normative Spec](https://voxdroid.github.io/izel/spec/)** &middot; **[46 Examples](https://voxdroid.github.io/izel/examples/)** &middot; **[WASM Playground](https://voxdroid.github.io/izel/playground/)** &middot; **[Roadmap to v1.0](docs/ROADMAP_TO_V1.md)** &middot; **[Research Monograph (v0.4.0 PDF)](https://voxdroid.github.io/izel/papers/Izel_Technical_Monograph_v0.4.0.pdf)** &middot; **[Monograph (v0.4.0 DOCX)](https://voxdroid.github.io/izel/papers/Izel_Technical_Monograph_v0.4.0.docx)**
 
 ---
 
@@ -218,7 +218,7 @@ forge main() -> int {
 
 ---
 
-## Stage-3 Fixed-Point Self-Hosting (`v0.119.0`)
+## Stage-3 Fixed-Point Self-Hosting (`v1.0.0`)
 
 Izel's pure-Izel compiler ([`compiler/izelc.iz`](compiler/izelc.iz), 3,295 lines) compiles itself to native LLVM IR and links standalone executables via `native_link_ll`, achieving **bit-for-bit fixed-point convergence** across Stages 3, 4, and 5 (`stage3.ll == stage4.ll == stage5.ll`):
 
@@ -233,6 +233,8 @@ Supported by the pure-Izel Stage-3 compiler (verified end-to-end by [`tools/boot
 - **Data Structures & Expressions**: Collision-free 32-slot `shape` fields with chained `.field` / `.field[idx]` reads & mutable assignment (`=`, `+=`, `-=`, `*=`), `[e0, e1, ...]` array literals, Stage-1-aligned precedence for short-circuit `&&`/`||`, bitwise `& | ^ << >>`, unary `!`, `~`, `-`, and full 64-bit decimal, hex (`0x`), binary (`0b`), and underscore-separated literals (60/60 CI-gated suite).
 - **Systems & Numerics**: Native IEEE-754 `f64` builtins, Zone Arenas, `str_eq`, `mem_zero`, and single-command multi-file native linking (`izelc_stage3 main.iz out.ll -m mod.iz -o out_bin`).
 
+> **Scope note**: `compiler/izelc.iz` implements the verified Stage-3 bootstrap subset (untyped `i64` + `f64` builtins, shapes, arrays, control flow, zones) rather than full parity with Rust Stage-1 `izelc` (type-checking, RAII auto-drop, `libizel_rt.a`).
+
 Reproduce the full Stage-1 → Stage-5 fixed-point bootstrap and Stage-3 verification suite locally:
 
 ```bash
@@ -242,7 +244,7 @@ bash tools/bootstrap/stage3_suite.sh
 
 ---
 
-## Live Benchmarks (`v0.117.0` Fair 13-Domain Suite + Blood Challenger)
+## Live Benchmarks (`v1.0.0` — `v0.117.0` Fair 13-Domain Baseline + Blood Challenger)
 
 Measured back-to-back on `Intel(R) Xeon(R) 6985P-C` (2 vCPUs, Linux x86_64, AVX-512F + FMA) via `python3 benchmarks/run_benchmarks.py`.
 Raw telemetry: [`benchmarks/results.json`](benchmarks/results.json) &middot; Full report: [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md) &middot; Dynamic chart: [`docs/assets/benchmark_chart.png`](docs/assets/benchmark_chart.png).
@@ -272,7 +274,7 @@ Raw telemetry: [`benchmarks/results.json`](benchmarks/results.json) &middot; Ful
 **Standalone Stage-3 Self-Host IR Telemetry**: **`2.05 ms`** (reported separately, not compared head-to-head against full `clang -O3` / `rustc`).
 **100-App Suite (compile + JIT)**: **2.523 s** (`100/100` passing &middot; **25.23 ms/app** &middot; **39.64 apps/sec**).
 
-> **Methodology & Fairness Disclosures (`v0.117.0`)**: All native binaries compile with host-native tuning (`-O3 -march=native` for C/C++20, plus `-ffast-math` on exact-integer-valued f64 SIMD kernels; `-C opt-level=3 -C target-cpu=native` for Rust). `zone_arena_1m` and `zone_tree_2m` compare Izel's `zone` arena against bump-pointer / contiguous `Vec` / slice arenas in C, C++20, Rust, and Go. `fib32` uses a runtime `argc` barrier across all languages; Izel's `0.81 ms` reflects MIR `SelfRecInline` 1-level self-recursion unrolling + LLVM CSE deduplicating `fib(n-3)` (~200K calls vs ~7.05M naive calls).
+> **Methodology & Fairness Disclosures (`v0.117.0` baseline carried into `v1.0.0`)**: All native binaries compile with host-native tuning (`-O3 -march=native` for C/C++20, plus `-ffast-math` on exact-integer-valued f64 SIMD kernels; `-C opt-level=3 -C target-cpu=native` for Rust). `zone_arena_1m` and `zone_tree_2m` compare Izel's `zone` arena against bump-pointer / contiguous `Vec` / slice arenas in C, C++20, Rust, and Go. `fib32` uses a runtime `argc` barrier across all languages; Izel's `0.81 ms` reflects MIR `SelfRecInline` 1-level self-recursion unrolling + LLVM CSE deduplicating `fib(n-3)` (~200K calls vs ~7.05M naive calls).
 
 ## Documentation, Editor Support & Assets
 

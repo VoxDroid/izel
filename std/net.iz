@@ -92,12 +92,12 @@ forge net_tcp_write_bytes(stream: int, data: ptr, len: int, timeout_ms: int) -> 
     give net_raw_tcp_write_bytes(stream, data, len, timeout_ms);
 }
 
-// Reads up to `max_bytes` from TCP `stream` with `timeout_ms`. Release result with `net_free_str`.
+// Reads up to `max_bytes` from TCP `stream` with `timeout_ms`. Automatically released by RAII at scope exit (or explicitly via `net_free_str`).
 forge net_tcp_read(stream: int, max_bytes: int, timeout_ms: int) -> str {
     give net_raw_tcp_read(stream, max_bytes, timeout_ms);
 }
 
-// Binary-safe TCP read returning lowercase hex bytes up to `max_bytes`. Release result with `net_free_str`.
+// Binary-safe TCP read returning lowercase hex bytes up to `max_bytes`. Automatically released by RAII at scope exit (or explicitly via `net_free_str`).
 forge net_tcp_read_hex(stream: int, max_bytes: int, timeout_ms: int) -> str {
     give net_raw_tcp_read_hex(stream, max_bytes, timeout_ms);
 }
@@ -127,7 +127,7 @@ forge net_udp_send_to_port(sock: int, host: str, port: int, data: str) -> int {
     give net_raw_udp_send_to_port(sock, host, port, data);
 }
 
-// Receives up to `max_bytes` on UDP `sock` with `timeout_ms`. Release result with `net_free_str`.
+// Receives up to `max_bytes` on UDP `sock` with `timeout_ms`. Automatically released by RAII at scope exit (or explicitly via `net_free_str`).
 forge net_udp_recv(sock: int, max_bytes: int, timeout_ms: int) -> str {
     give net_raw_udp_recv(sock, max_bytes, timeout_ms);
 }
@@ -142,7 +142,7 @@ forge net_free_str(s: str) -> void {
     net_raw_free(s);
 }
 
-// Receives up to `max_bytes` from a UDP socket and returns lowercase hex encoding (binary-safe).
+// Receives up to `max_bytes` from a UDP socket and returns lowercase hex encoding (binary-safe). Automatically released by RAII at scope exit (or explicitly via `net_free_str`).
 forge net_udp_recv_hex(handle: int, max_bytes: int, timeout_ms: int) -> str {
     give net_raw_udp_recv_hex(handle, max_bytes, timeout_ms);
 }

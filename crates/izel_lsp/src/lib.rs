@@ -547,6 +547,30 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
     ("ui_grid_x", "forge ui_grid_x(origin_x: int, col: int, cell_w: int, gap: int, pad: int) -> int (std/ui)"),
     ("ui_grid_y", "forge ui_grid_y(origin_y: int, row: int, cell_h: int, gap: int, pad: int) -> int (std/ui)"),
     ("ui_hit_test_grid", "forge ui_hit_test_grid(origin_x: int, origin_y: int, cols: int, rows: int, cell_w: int, cell_h: int, gap: int, pad: int, px: int, py: int) -> int (std/ui)"),
+    ("ui_window_open", "forge ui_window_open(title: str, width: int, height: int) -> int (std/ui)"),
+    ("ui_window_clear", "forge ui_window_clear(win: int, color_xrgb: int) -> int (std/ui)"),
+    ("ui_window_fill_rect", "forge ui_window_fill_rect(win: int, x: int, y: int, w: int, h: int, color_xrgb: int) -> int (std/ui)"),
+    ("ui_window_draw_text", "forge ui_window_draw_text(win: int, x: int, y: int, text: str, color_xrgb: int) -> int (std/ui)"),
+    ("ui_window_present", "forge ui_window_present(win: int) -> int (std/ui)"),
+    ("ui_window_push_event", "forge ui_window_push_event(win: int, kind: int, a: int, b: int) -> int (std/ui)"),
+    ("ui_window_poll_event", "forge ui_window_poll_event(win: int) -> i64 (std/ui)"),
+    ("ui_window_get_pixel", "forge ui_window_get_pixel(win: int, x: int, y: int) -> int (std/ui)"),
+    ("ui_window_close", "forge ui_window_close(win: int) -> int (std/ui)"),
+    ("ui_win_event_kind", "forge ui_win_event_kind(ev: i64) -> int (std/ui)"),
+    ("ui_win_event_x", "forge ui_win_event_x(ev: i64) -> int (std/ui)"),
+    ("ui_win_event_y", "forge ui_win_event_y(ev: i64) -> int (std/ui)"),
+    ("https_request", "forge https_request(method: str, url: str, body: str, content_type: str, timeout_ms: int) -> str (std/http)"),
+    ("https_get", "forge https_get(url: str) -> str (std/http)"),
+    ("https_post_json", "forge https_post_json(url: str, json_body: str) -> str (std/http)"),
+    ("http_get_url", "forge http_get_url(url: str) -> str (std/http)"),
+    ("fs_read_text", "forge fs_read_text(path: str) -> str (std/fs)"),
+    ("fs_write_text", "forge fs_write_text(path: str, content: str) -> bool (std/fs)"),
+    ("fs_append_text", "forge fs_append_text(path: str, content: str) -> bool (std/fs)"),
+    ("json_get_str", "forge json_get_str(s: str, key: str) -> str (std/json)"),
+    ("json_get_int", "forge json_get_int(s: str, key: str) -> int (std/json)"),
+    ("json_obj_join", "forge json_obj_join(a: str, b: str) -> str (std/json)"),
+    ("str_join2", "forge str_join2(a: str, sep: str, b: str) -> str (std/str)"),
+    ("str_repeat", "forge str_repeat(s: str, count: int) -> str (std/str)"),
     ("ui_event_is_click", "forge ui_event_is_click(kind: int) -> bool (std/ui)"),
     ("ui_event_is_key", "forge ui_event_is_key(kind: int) -> bool (std/ui)"),
     ("ui_event_is_close", "forge ui_event_is_close(kind: int) -> bool (std/ui)"),
@@ -690,7 +714,7 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
     ("mat_mul_f64", "forge mat_mul_f64(a: *u8, b: *u8, c: *u8, m: int, k: int, n: int) (std/matrix)"),
     ("mat_trace_f64", "forge mat_trace_f64(a: *u8, n: int) -> f64 (std/matrix)"),
     ("mat_frobenius_norm_f64", "forge mat_frobenius_norm_f64(a: *u8, rows: int, cols: int) -> f64 (std/matrix)"),
-    // std/ui (v0.119.0 native Win32/X11 & DPI helpers)
+    // std/ui (native Win32/X11 & DPI helpers)
     ("ui_dpi_scale", "forge ui_dpi_scale(px: int, dpi: int) -> int (std/ui)"),
     ("ui_dpi_unscale", "forge ui_dpi_unscale(px: int, dpi: int) -> int (std/ui)"),
     ("ui_window_aspect_x1000", "forge ui_window_aspect_x1000(w: int, h: int) -> int (std/ui)"),
@@ -720,8 +744,8 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
     ("audio_wav_pcm16_file_size", "forge audio_wav_pcm16_file_size(sample_rate: int, duration_ms: int, channels: int) -> int (std/audio)"),
     ("audio_f64_to_i16", "forge audio_f64_to_i16(x: f64) -> int (std/audio)"),
     ("audio_square_wave", "forge audio_square_wave(phase: f64) -> f64 (std/audio)"),
-    ("audio_rms_f64", "forge audio_rms_f64(buf: *u8, n: int) -> f64 (std/audio)"),
-    ("audio_peak_f64", "forge audio_peak_f64(buf: *u8, n: int) -> f64 (std/audio)"),
+    ("audio_rms_f64", "forge audio_rms_f64(buf: ptr, n: int) -> f64 (std/audio)"),
+    ("audio_peak_f64", "forge audio_peak_f64(buf: ptr, n: int) -> f64 (std/audio)"),
     // std/archive
     ("tar_block_count", "forge tar_block_count(byte_len: int) -> int (std/archive)"),
     ("tar_header_checksum", "forge tar_header_checksum(hdr: ptr) -> int (std/archive)"),
@@ -10981,5 +11005,125 @@ let x: fo";
     #[test]
     fn test_v01130_parse_draw_any_line_empty_path() {
         assert!(Backend::parse_draw_any_line("draw \"\"").is_none());
+    }
+
+    #[test]
+    fn test_v100_lsp_builtin_std_signatures_match_stdlib_sources() {
+        fn parse_forge_types(sig: &str) -> (Vec<String>, String) {
+            let open = sig.find('(').expect("missing '(' in signature");
+            let close = sig[open..].find(')').expect("missing ')' in signature") + open;
+            let params_str = sig[open + 1..close].trim();
+            let param_types: Vec<String> = if params_str.is_empty() {
+                Vec::new()
+            } else {
+                params_str
+                    .split(',')
+                    .map(|p| {
+                        p.split_once(':')
+                            .expect("param missing ':'")
+                            .1
+                            .trim()
+                            .to_string()
+                    })
+                    .collect()
+            };
+            let ret_type = match sig[close + 1..].split_once("->") {
+                Some((_, after_arrow)) => after_arrow
+                    .trim()
+                    .split(|c: char| c.is_whitespace() || c == '{')
+                    .next()
+                    .unwrap_or("void")
+                    .to_string(),
+                None => "void".to_string(),
+            };
+            (param_types, ret_type)
+        }
+
+        let std_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../std");
+        let expected: &[(&str, &str)] = &[
+            ("ui.iz", "ui_window_open"),
+            ("ui.iz", "ui_window_clear"),
+            ("ui.iz", "ui_window_fill_rect"),
+            ("ui.iz", "ui_window_draw_text"),
+            ("ui.iz", "ui_window_present"),
+            ("ui.iz", "ui_window_push_event"),
+            ("ui.iz", "ui_window_poll_event"),
+            ("ui.iz", "ui_window_get_pixel"),
+            ("ui.iz", "ui_window_close"),
+            ("ui.iz", "ui_win_event_kind"),
+            ("ui.iz", "ui_win_event_x"),
+            ("ui.iz", "ui_win_event_y"),
+            ("http.iz", "https_request"),
+            ("http.iz", "https_get"),
+            ("http.iz", "https_post_json"),
+            ("http.iz", "http_get_url"),
+            ("fs.iz", "fs_read_text"),
+            ("fs.iz", "fs_write_text"),
+            ("fs.iz", "fs_append_text"),
+            ("json.iz", "json_get_str"),
+            ("json.iz", "json_get_int"),
+            ("json.iz", "json_obj_join"),
+            ("str.iz", "str_join2"),
+            ("str.iz", "str_repeat"),
+        ];
+
+        assert_eq!(expected.len(), 24);
+        // Verify all BUILTIN_STD_SIGNATURES entries against their std/*.iz declarations
+        let mut checked_all = 0usize;
+        for &(func, lsp_sig) in BUILTIN_STD_SIGNATURES {
+            if let Some(mod_part) = lsp_sig
+                .rsplit("(std/")
+                .next()
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                let p = std_dir.join(format!("{mod_part}.iz"));
+                if p.is_file() {
+                    let src = std::fs::read_to_string(&p).expect("read std module");
+                    let needle = format!("forge {func}(");
+                    let std_line = src
+                        .lines()
+                        .map(str::trim)
+                        .find(|l| l.starts_with(&needle))
+                        .expect("find std forge declaration");
+                    assert_eq!(
+                        parse_forge_types(lsp_sig),
+                        parse_forge_types(std_line),
+                        "LSP signature mismatch for `{func}` in std/{mod_part}.iz: lsp=`{lsp_sig}` vs std=`{std_line}`"
+                    );
+                    checked_all += 1;
+                }
+            }
+        }
+        assert!(
+            checked_all >= 294,
+            "expected >= 294 std signatures verified, got {checked_all}"
+        );
+        for (file, func) in expected {
+            let src = std::fs::read_to_string(std_dir.join(file))
+                .unwrap_or_else(|e| panic!("failed to read std/{file}: {e}"));
+            let needle = format!("forge {func}(");
+            let std_line = src
+                .lines()
+                .map(str::trim)
+                .find(|l| l.starts_with(&needle))
+                .unwrap_or_else(|| panic!("missing `{needle}` in std/{file}"));
+            let (std_params, std_ret) = parse_forge_types(std_line);
+
+            let lsp_sig = BUILTIN_STD_SIGNATURES
+                .iter()
+                .find(|(name, _)| name == func)
+                .unwrap_or_else(|| panic!("missing `{func}` in BUILTIN_STD_SIGNATURES"))
+                .1;
+            let (lsp_params, lsp_ret) = parse_forge_types(lsp_sig);
+
+            assert_eq!(
+                lsp_params, std_params,
+                "parameter types mismatch for `{func}`: LSP={lsp_sig} vs std/{file}=`{std_line}`"
+            );
+            assert_eq!(
+                lsp_ret, std_ret,
+                "return type mismatch for `{func}`: LSP={lsp_sig} vs std/{file}=`{std_line}`"
+            );
+        }
     }
 }

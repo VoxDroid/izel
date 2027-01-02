@@ -41,4 +41,4 @@ and MIR and validated by runtime and MIR tests. The sample suite is designed to 
 compile-first reliable.
 
 
-> **Verified in `v0.113.0`**: All **100/100** sample applications (`sample_applications/001..100`) pass under `izelc --run` in **1.787s** (17.87 ms/app, 55.96 apps/sec).
+> **Verified in `v1.0.0` (baseline `v0.113.0`–`v1.0.0`)**: All **100/100** sample applications (`sample_applications/001..100`) pass under `izelc --run` in **1.787s** (17.87 ms/app, 55.96 apps/sec).

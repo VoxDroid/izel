@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-exclude = ["crates/izel_lexer/fuzz"]
+exclude = ["crates/izel_lexer/fuzz", "crates/izel_rt"]
 members = [
     "crates/izel_span",
     "crates/izel_session",
@@ -21,7 +21,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.119.0"
+version = "1.0.0"
 authors = ["VoxDroid <izeno.contact@gmail.com>"]
 edition = "2021"
 license = "MIT"
@@ -63,4 +63,4 @@ izel_hir = { path = "crates/izel_hir" }
 izel_query = { path = "crates/izel_query" }
 
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage_nightly)', 'cfg(coverage)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage_nightly)', 'cfg(coverage)', 'cfg(izel_rt_static)'] }

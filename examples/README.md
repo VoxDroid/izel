@@ -19,6 +19,12 @@ izelc examples/hello.iz --emit llvm-ir
 
 | File | Demonstrates |
 | :--- | :--- |
+| `v1_https_rest_cli.iz` | **v1.0.0 Dogfood**: HTTPS/HTTP JSON REST CLI with automatic RAII cleanup (zero manual `free()`) |
+| `v1_native_gui_calculator.iz` | **v1.0.0 Dogfood**: 2D software framebuffer calculator with labeled 4×4 keypad, chained ops & event loop |
+| `v1_json_http_server.iz` | **v1.0.0 Dogfood**: Multi-request JSON HTTP/1.1 loopback server + client (`200` / `404`) with automatic RAII |
+| `v0119_all_in_one_mega_showcase.iz` | All-in-one showcase exercising `std/sql`, `std/image`, `std/audio`, `std/archive`, `std/graph`, `std/color`, `std/markdown` |
+| `native_win32_ui_demo.iz` | Native Win32 GUI window via `bridge "C"` FFI + `std/ui` layout helpers |
+| `native_x11_ui_demo.iz` | Native X11 GUI window via `bridge "C"` FFI + `std/ui` layout helpers |
 | `hello.iz` | Basic `std/io` `println`, variables, and `forge main()` |
 | `getting_started.iz` | Minimal `forge` function and arithmetic |
 | `showcase_pipeline.iz` | `@requires`/`@ensures` contracts, `pure forge`, `while` loops, `zone`, and `std/io` |

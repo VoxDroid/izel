@@ -2931,3 +2931,264 @@ fn test_v0930_json_quiet_logs_and_json_surrogate_key() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_v100_pillar1_raii_drop_hooks_and_pillar2_generics_f64_inference() {
+    let src = r#"
+draw std/io
+draw std/str
+draw std/collections
+
+shape Guard {
+    id: int
+}
+
+forge Guard_drop(g: Guard) -> void {
+    print("Guard_drop called")
+}
+
+forge orphan_drop(x: int) -> int {
+    give x
+}
+
+forge identity<T>(x: T) -> T {
+    give x
+}
+
+forge main() -> int {
+    let x = -4.25
+    let abs_x = given x < 0.0 { 0.0 - x } else { x }
+    let g = identity(42)
+    let ~s = concat("hello ", "izel")
+    s = to_upper(s)
+    println(s)
+    let moved = concat("move-", "ok")
+    let moved2 = moved
+    println(moved2)
+    let guard = Guard { id: 7 }
+    let _gid = guard.id
+    let ~v = vec_new(2)
+    v = vec_push_grow(v, 10)
+    v = vec_push_grow(v, 20)
+    v = vec_push_grow(v, 30)
+    let ~i = 0
+    while i < 3 {
+        let tmp = concat("loop-", "item")
+        given i == 1 {
+            i += 1
+            next
+        }
+        given i == 2 {
+            break
+        }
+        i += 1
+    }
+    given g == 42 && vec_len(v) == 3 && abs_x > 4.2 {
+        give 0
+    }
+    give 1
+}
+"#;
+    let dir = std::env::temp_dir().join(format!(
+        "izel_v100_p1p2_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("p1p2.iz");
+    std::fs::write(&file, src).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&file)
+        .arg("--run")
+        .env(
+            "IZEL_STD_PATH",
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        )
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "p1p2 failed: stdout={stdout} stderr={stderr}"
+    );
+    assert!(
+        stdout.contains("HELLO IZEL"),
+        "expected HELLO IZEL in stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("move-ok"),
+        "expected move-ok in stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("Guard_drop called"),
+        "expected Guard_drop called in stdout: {stdout}"
+    );
+
+    // Cover nested ward drop-hook collection + invalid <Shape>_drop rejection + non-test https path.
+    let src_ward = r#"
+draw std/io
+draw std/http
+
+ward nested_drop {
+    shape Inner {
+        v: int
+    }
+    forge Inner_drop(x: Inner) -> void {
+        println("Inner_drop called")
+    }
+}
+
+shape BadDrop {
+    v: int
+}
+forge BadDrop_drop(a: int, b: int) -> int {
+    give a + b
+}
+
+shape WrongParamDrop {
+    v: int
+}
+forge WrongParamDrop_drop(o: BadDrop) -> void {
+    let _ = o.v
+}
+
+shape RetDrop {
+    v: int
+}
+forge RetDrop_drop(r: RetDrop) -> int {
+    give r.v
+}
+
+forge main() -> int {
+    let b = BadDrop { v: 1 }
+    let _ = BadDrop_drop(b.v, 2)
+    let _ = https_request("GET", "https://127.0.0.1:1/closed", "", "", 50)
+    println("WARD_AND_HTTPS_OK")
+    give 0
+}
+"#;
+    let dir_w = std::env::temp_dir().join(format!(
+        "izel_v100_ward_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir_w).unwrap();
+    let file_w = dir_w.join("ward_https.iz");
+    std::fs::write(&file_w, src_ward).unwrap();
+    let out_w = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(&file_w)
+        .arg("--run")
+        .env(
+            "IZEL_STD_PATH",
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        )
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir_w);
+    let stdout_w = String::from_utf8_lossy(&out_w.stdout);
+    let stderr_w = String::from_utf8_lossy(&out_w.stderr);
+    assert!(
+        out_w.status.success(),
+        "ward/https failed: stdout={stdout_w} stderr={stderr_w}"
+    );
+    assert!(
+        stdout_w.contains("WARD_AND_HTTPS_OK"),
+        "stdout_w={stdout_w}"
+    );
+}
+
+#[test]
+fn test_v100_pillar5_three_zero_free_dogfood_apps() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest_dir.join("../..");
+    let std_path = root.join("std");
+    let cases = [
+        ("examples/v1_https_rest_cli.iz", "REST OK: izel-cloud"),
+        (
+            "examples/v1_native_gui_calculator.iz",
+            "GUI CALC OK: frames=2",
+        ),
+        ("examples/v1_json_http_server.iz", "JSON HTTP SERVER OK"),
+    ];
+    for (rel, expected) in cases {
+        let src = std::fs::read_to_string(root.join(rel)).unwrap();
+        assert!(
+            !src.contains("free("),
+            "{rel} must not contain manual free() calls"
+        );
+        // Verify automatic RAII lowering emits __izel_auto_free in LLVM IR
+        let ir_out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+            .arg(root.join(rel))
+            .arg("--emit")
+            .arg("llvm-ir")
+            .env("IZEL_STD_PATH", &std_path)
+            .output()
+            .unwrap();
+        assert!(
+            ir_out.status.success(),
+            "{rel} --emit llvm-ir failed: {}",
+            String::from_utf8_lossy(&ir_out.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&ir_out.stdout).contains("@free("),
+            "{rel} LLVM IR must contain automatic __izel_auto_free cleanup"
+        );
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+            .arg(root.join(rel))
+            .arg("--run")
+            .env("IZEL_STD_PATH", &std_path)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success(),
+            "{rel} failed: stdout={stdout} stderr={stderr}"
+        );
+        assert!(
+            stdout.contains(expected),
+            "{rel} missing expected '{expected}' in stdout: {stdout}"
+        );
+    }
+
+    // Exercise live loopback HTTP path of v1_https_rest_cli.iz via IZEL_DEMO_URL
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut req_buf = [0u8; 512];
+            let _ = std::io::Read::read(&mut stream, &mut req_buf);
+            let body = r#"{"service":"izel-live","status":200}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = std::io::Write::write_all(&mut stream, resp.as_bytes());
+        }
+    });
+    let live_out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(root.join("examples/v1_https_rest_cli.iz"))
+        .arg("--run")
+        .env("IZEL_STD_PATH", &std_path)
+        .env("IZEL_DEMO_URL", format!("http://127.0.0.1:{port}/status"))
+        .output()
+        .unwrap();
+    let _ = srv.join();
+    assert!(
+        live_out.status.success(),
+        "live v1_https_rest_cli failed: {}",
+        String::from_utf8_lossy(&live_out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&live_out.stdout).contains("izel-live"),
+        "live v1_https_rest_cli missing live response: {}",
+        String::from_utf8_lossy(&live_out.stdout)
+    );
+}

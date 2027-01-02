@@ -60,20 +60,20 @@ forge http_is_ok(resp: str) -> bool {
 }
 
 // Sends a raw HTTP/1.1 request payload to `host:port` and returns the raw response string.
-// Caller should release the returned string via `http_free_str`.
+// Returned string is automatically released by RAII at scope exit (or explicitly via `http_free_str`).
 forge http_raw_request(host: str, port: int, raw_req: str, timeout_ms: int) -> str {
     given http_has_invalid_host(host) || port < 1 || port > 65535 || timeout_ms < 0 {
         let ignored = http_raw_set_io_last_status(-1);
-        give "";
+        give http_raw_str_slice("", 0, 0);
     }
     let stream = http_raw_tcp_connect_port(host, port, timeout_ms);
     given stream < 1 {
-        give "";
+        give http_raw_str_slice("", 0, 0);
     }
     let written = http_write_step(stream, 0, raw_req);
     given written < 0 {
         http_close_preserving_status(stream);
-        give "";
+        give http_raw_str_slice("", 0, 0);
     }
     let resp = http_read_bounded(stream, timeout_ms);
     http_close_preserving_status(stream);
@@ -91,7 +91,7 @@ forge http_read_bounded(stream: int, timeout_ms: int) -> str {
         given extra_len > 0 {
             http_raw_str_free(resp);
             let ignored = http_raw_set_io_last_status(-2);
-            give "";
+            give http_raw_str_slice("", 0, 0);
         }
         let ignored = http_raw_set_io_last_status(probe_status);
     }
@@ -109,7 +109,7 @@ forge http_read_bounded_hex(stream: int, timeout_ms: int) -> str {
         given extra_len > 0 {
             http_raw_str_free(resp);
             let ignored = http_raw_set_io_last_status(-2);
-            give "";
+            give http_raw_str_slice("", 0, 0);
         }
         let ignored = http_raw_set_io_last_status(probe_status);
     }
@@ -359,21 +359,21 @@ forge http_write_step(stream: int, acc: int, chunk: str) -> int {
 forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
     given http_has_invalid_host(host) || http_has_invalid_path(path) || port < 1 || port > 65535 || timeout_ms < 0 {
         let ignored = http_raw_set_io_last_status(-1);
-        give "";
+        give http_raw_str_slice("", 0, 0);
     }
     let stream = http_raw_tcp_connect_port(host, port, timeout_ms);
     given stream < 1 {
-        give "";
+        give http_raw_str_slice("", 0, 0);
     }
     let ~written = 0;
     written = http_write_step(stream, written, "GET ");
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.119.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/1.0.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         http_close_preserving_status(stream);
-        give "";
+        give http_raw_str_slice("", 0, 0);
     }
     let resp = http_read_bounded(stream, timeout_ms);
     http_close_preserving_status(stream);
@@ -384,21 +384,21 @@ forge http_get(host: str, port: int, path: str, timeout_ms: int) -> str {
 forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
     given http_has_invalid_host(host) || http_has_invalid_path(path) || port < 1 || port > 65535 || timeout_ms < 0 {
         let ignored = http_raw_set_io_last_status(-1);
-        give "";
+        give http_raw_str_slice("", 0, 0);
     }
     let stream = http_raw_tcp_connect_port(host, port, timeout_ms);
     given stream < 1 {
-        give "";
+        give http_raw_str_slice("", 0, 0);
     }
     let ~written = 0;
     written = http_write_step(stream, written, "GET ");
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.119.0\r\nConnection: close\r\n\r\n");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/1.0.0\r\nConnection: close\r\n\r\n");
     given written < 0 {
         http_close_preserving_status(stream);
-        give "";
+        give http_raw_str_slice("", 0, 0);
     }
     let resp = http_read_bounded_hex(stream, timeout_ms);
     http_close_preserving_status(stream);
@@ -410,11 +410,11 @@ forge http_get_hex(host: str, port: int, path: str, timeout_ms: int) -> str {
 forge http_post(host: str, port: int, path: str, content_type: str, body: str, timeout_ms: int) -> str {
     given http_has_invalid_host(host) || http_has_invalid_path(path) || http_raw_str_len(content_type) == 0 || http_has_crlf(content_type) || port < 1 || port > 65535 || timeout_ms < 0 {
         let ignored = http_raw_set_io_last_status(-1);
-        give "";
+        give http_raw_str_slice("", 0, 0);
     }
     let stream = http_raw_tcp_connect_port(host, port, timeout_ms);
     given stream < 1 {
-        give "";
+        give http_raw_str_slice("", 0, 0);
     }
     let body_len = http_raw_str_len(body);
     let len_str = http_raw_to_str(body_len);
@@ -423,7 +423,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     written = http_write_step(stream, written, path);
     written = http_write_step(stream, written, " HTTP/1.1\r\nHost: ");
     written = http_write_host_header(stream, written, host, port);
-    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/0.119.0\r\nContent-Type: ");
+    written = http_write_step(stream, written, "\r\nUser-Agent: izel-http/1.0.0\r\nContent-Type: ");
     written = http_write_step(stream, written, content_type);
     written = http_write_step(stream, written, "\r\nContent-Length: ");
     written = http_write_step(stream, written, len_str);
@@ -434,7 +434,7 @@ forge http_post(host: str, port: int, path: str, content_type: str, body: str, t
     http_raw_set_io_last_status(saved_post_status);
     given written < 0 {
         http_close_preserving_status(stream);
-        give "";
+        give http_raw_str_slice("", 0, 0);
     }
     let resp = http_read_bounded(stream, timeout_ms);
     http_close_preserving_status(stream);
@@ -858,4 +858,30 @@ forge http_query_pair(key: str, val: str) -> str {
     let out = http_raw_str_concat(p1, val)
     http_raw_str_free(p1)
     give out
+}
+
+// =============================================================================
+// v1.0.0 HTTPS/TLS & Owned-Response Client API
+// Backed by the OS `curl` TLS stack (WinHTTP/Schannel on Windows,
+// SecureTransport/LibreSSL on macOS, OpenSSL/GnuTLS on Linux) with
+// TLS 1.2+ and HTTPS-only protocol/redirect enforcement.
+// =============================================================================
+
+@intrinsic("net_https_request")
+forge http_raw_https_request(method: str, url: str, body: str, content_type: str, timeout_ms: int) -> str
+
+forge https_request(method: str, url: str, body: str, content_type: str, timeout_ms: int) -> str {
+    give http_raw_https_request(method, url, body, content_type, timeout_ms)
+}
+
+forge https_get(url: str) -> str {
+    give http_raw_https_request("GET", url, "", "", 10000)
+}
+
+forge https_post_json(url: str, json_body: str) -> str {
+    give http_raw_https_request("POST", url, json_body, "application/json", 10000)
+}
+
+forge http_get_url(url: str) -> str {
+    give http_raw_https_request("GET", url, "", "", 10000)
 }
