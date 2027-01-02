@@ -1,0 +1,113 @@
+// Izel Zero-Dependency Markdown Scanner & Document Analytics (`std/markdown`)
+// Pure-Izel ATX heading levels, fences, blockquotes, list items, links, inline code,
+// word counting, and reading-time estimation.
+
+forge md_heading_level(line: str) -> int {
+    let n = str_len(line)
+    let ~i = 0
+    while i < n && i < 6 && str_byte_at(line, i) == 35 {
+        i += 1
+    }
+    given i == 0 || i >= n { give 0 }
+    given str_byte_at(line, i) == 32 { give i }
+    give 0
+}
+
+forge md_is_code_fence(line: str) -> bool {
+    let n = str_len(line)
+    given n < 3 { give false }
+    let b0 = str_byte_at(line, 0)
+    let b1 = str_byte_at(line, 1)
+    let b2 = str_byte_at(line, 2)
+    give (b0 == 96 && b1 == 96 && b2 == 96) || (b0 == 126 && b1 == 126 && b2 == 126)
+}
+
+forge md_is_blockquote(line: str) -> bool {
+    let n = str_len(line)
+    given n < 1 { give false }
+    give str_byte_at(line, 0) == 62
+}
+
+forge md_is_bullet_item(line: str) -> bool {
+    let n = str_len(line)
+    given n < 2 { give false }
+    let b0 = str_byte_at(line, 0)
+    let b1 = str_byte_at(line, 1)
+    give (b0 == 45 || b0 == 42 || b0 == 43) && b1 == 32
+}
+
+forge md_is_hr(line: str) -> bool {
+    let n = str_len(line)
+    given n < 3 { give false }
+    let b0 = str_byte_at(line, 0)
+    given b0 != 45 && b0 != 42 && b0 != 95 { give false }
+    let ~cnt = 0
+    let ~i = 0
+    while i < n {
+        let b = str_byte_at(line, i)
+        given b == b0 {
+            cnt += 1
+        } else given b != 32 {
+            give false
+        }
+        i += 1
+    }
+    give cnt >= 3
+}
+
+// Counts Markdown `[label](url)` link occurrences in a document.
+forge md_link_count(doc: str) -> int {
+    let n = str_len(doc)
+    let ~i = 0
+    let ~cnt = 0
+    while i + 1 < n {
+        given str_byte_at(doc, i) == 93 && str_byte_at(doc, i + 1) == 40 {
+            cnt += 1
+            i += 2
+        } else {
+            i += 1
+        }
+    }
+    give cnt
+}
+
+// Counts paired inline backtick spans in a document.
+forge md_inline_code_count(doc: str) -> int {
+    let n = str_len(doc)
+    let ~i = 0
+    let ~ticks = 0
+    while i < n {
+        given str_byte_at(doc, i) == 96 { ticks += 1 }
+        i += 1
+    }
+    give ticks / 2
+}
+
+// Counts whitespace-delimited words in a Markdown document.
+forge md_word_count(doc: str) -> int {
+    let n = str_len(doc)
+    let ~i = 0
+    let ~in_word = false
+    let ~words = 0
+    while i < n {
+        let b = str_byte_at(doc, i)
+        let ws = b == 32 || b == 9 || b == 10 || b == 13
+        given ws {
+            in_word = false
+        } else given !in_word {
+            words += 1
+            in_word = true
+        }
+        i += 1
+    }
+    give words
+}
+
+// Estimates reading time in seconds at 200 WPM (minimum 1 second for non-empty text).
+forge md_reading_time_secs(doc: str) -> int {
+    let w = md_word_count(doc)
+    given w <= 0 { give 0 }
+    let secs = (w * 60 + 199) / 200
+    given secs < 1 { give 1 }
+    give secs
+}

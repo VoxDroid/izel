@@ -287,3 +287,56 @@ forge ui_x11_key_press() -> int { give 2 }
 forge ui_x11_button_press() -> int { give 4 }
 forge ui_x11_expose() -> int { give 12 }
 forge ui_x11_configure_notify() -> int { give 22 }
+
+// --- Native Win32 & X11 Windowing, DPI Scaling, Canvas & Button-Grid Helpers (v0.119.0) ---
+
+forge ui_dpi_scale(px: int, dpi: int) -> int {
+    given dpi <= 0 { give px }
+    give (px * dpi + 48) / 96
+}
+
+forge ui_dpi_unscale(px: int, dpi: int) -> int {
+    given dpi <= 0 { give px }
+    give (px * 96 + (dpi / 2)) / dpi
+}
+
+forge ui_window_aspect_x1000(w: int, h: int) -> int {
+    given h <= 0 { give 0 }
+    give (w * 1000) / h
+}
+
+// Packs 8-bit RGB into X11 / Win32 0x00RRGGBB pixel format.
+forge ui_canvas_pack_xrgb(r: int, g: int, b: int) -> int {
+    give ((r & 255) << 16) | ((g & 255) << 8) | (b & 255)
+}
+
+// Returns 0-based button index in a cols x rows grid, or -1 if outside/in gap.
+forge ui_hit_button_grid(px: int, py: int, gx: int, gy: int, btn_w: int, btn_h: int, gap: int, cols: int, rows: int) -> int {
+    given px < gx || py < gy || btn_w <= 0 || btn_h <= 0 || cols <= 0 || rows <= 0 {
+        give -1
+    }
+    let rx = px - gx
+    let ry = py - gy
+    let step_x = btn_w + gap
+    let step_y = btn_h + gap
+    given step_x <= 0 || step_y <= 0 { give -1 }
+    let col = rx / step_x
+    let row = ry / step_y
+    given col < 0 || col >= cols || row < 0 || row >= rows { give -1 }
+    let lx = rx - (col * step_x)
+    let ly = ry - (row * step_y)
+    given lx >= btn_w || ly >= btn_h { give -1 }
+    give row * cols + col
+}
+
+forge ui_win32_cw_usedefault() -> int { give -2147483648 }
+forge ui_win32_sw_show() -> int { give 5 }
+forge ui_win32_mb_ok() -> int { give 0 }
+forge ui_win32_bs_pushbutton() -> int { give 0 }
+forge ui_x11_exposure_mask() -> int { give 32768 }
+forge ui_x11_key_press_mask() -> int { give 1 }
+forge ui_x11_button_press_mask() -> int { give 4 }
+forge ui_x11_structure_notify_mask() -> int { give 131072 }
+forge ui_x11_default_event_mask() -> int {
+    give ui_x11_exposure_mask() | ui_x11_key_press_mask() | ui_x11_button_press_mask() | ui_x11_structure_notify_mask()
+}

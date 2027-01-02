@@ -1,0 +1,101 @@
+// Izel v0.119.0 All-in-One Zero-Dependency Stdlib & Native UI Mega Showcase
+// Exercises std/ui, std/sql, std/image, std/audio, std/archive, std/graph, std/color, and std/markdown.
+
+draw std/mem
+draw std/log
+draw std/ui
+draw std/sql
+draw std/image
+draw std/audio
+draw std/archive
+draw std/graph
+draw std/color
+draw std/markdown
+
+forge main() -> int !io !alloc {
+    let lvl = log_level_info()
+    let _0 = log_info(lvl, "starting v0.119.0 mega-wave showcase (47 zero-dep stdlib modules)")
+
+    // 1. Expanded std/ui: DPI scaling, XRGB packing, button-grid hit-test, X11 masks
+    let scaled = ui_dpi_scale(320, 144)
+    let hit = ui_hit_button_grid(100, 160, 16, 96, 64, 56, 8, 4, 5)
+    let x11_mask = ui_x11_default_event_mask()
+    given scaled != 480 || hit != 5 || x11_mask != 163845 { give 1 }
+
+    // 2. std/sql: classification, param counting, balance, WHERE & injection checks
+    let q = "SELECT id, name FROM users WHERE active = ? AND role = ?"
+    let bad_q = "SELECT * FROM users; DROP TABLE users--"
+    given !sql_is_select(q) || sql_param_count(q) != 2 || !sql_is_balanced(q) || !sql_has_where(q) { give 2 }
+    given sql_has_injection_risk(q) || !sql_has_injection_risk(bad_q) || !sql_ident_valid("user_accounts_2") { give 3 }
+
+    // 3. std/image: RGBA pixel buffer drawing, luma, alpha blend, invert, BMP size
+    let img = alloc(img_buf_size(4, 4))
+    let filled = img_fill_rect(img, 4, 4, 1, 1, 2, 2, 200, 100, 50, 255)
+    let luma = img_grayscale_luma(200, 100, 50)
+    let blended = img_blend_channel(0, 200, 128)
+    let bmp_sz = img_bmp24_file_size(4, 4)
+    given filled != 4 || img_get_r(img, 4, 1, 1) != 200 || luma != 124 || blended != 100 || bmp_sz != 102 {
+        free(img)
+        give 4
+    }
+    let _inv = img_invert_rgb(img, 4, 4)
+    given img_get_r(img, 4, 1, 1) != 55 {
+        free(img)
+        give 5
+    }
+    free(img)
+
+    // 4. std/audio: WAV sizing, PCM16 conversion, oscillators, RMS & peak
+    let wav_sz = audio_wav_pcm16_file_size(44100, 1000, 2)
+    let pcm_max = audio_f64_to_i16(1.0)
+    let sq = audio_square_wave(0.25)
+    let abuf = alloc(32)
+    write_f64(abuf, 0, 0.5)
+    write_f64(abuf, 1, -0.5)
+    write_f64(abuf, 2, 0.5)
+    write_f64(abuf, 3, -0.5)
+    let rms = audio_rms_f64(abuf, 4)
+    let pk = audio_peak_f64(abuf, 4)
+    free(abuf)
+    given wav_sz != 176444 || pcm_max != 32767 || sq != 1.0 || rms < 0.49 || pk < 0.49 { give 6 }
+
+    // 5. std/archive: TAR block framing, USTAR magic, ZIP local header, CRC-16/CCITT
+    let tar_sz = tar_single_file_archive_size(600)
+    let zbuf = alloc(8)
+    write_u8(zbuf, 0, 80)
+    write_u8(zbuf, 1, 75)
+    write_u8(zbuf, 2, 3)
+    write_u8(zbuf, 3, 4)
+    let is_zip = zip_is_local_header(zbuf, 4)
+    let crc = archive_crc16_ccitt(zbuf, 4)
+    free(zbuf)
+    given tar_sz != 2560 || !is_zip || crc <= 0 { give 7 }
+
+    // 6. std/graph: adjacency matrix, degrees, BFS shortest path & reachability
+    let adj = zero_alloc(16)
+    let _e1 = graph_set_edge(adj, 4, 0, 1, 1)
+    let _e2 = graph_set_edge(adj, 4, 1, 2, 1)
+    let _e3 = graph_set_edge(adj, 4, 2, 3, 1)
+    let dist = alloc(4)
+    let queue = alloc(4)
+    let hops = graph_bfs_distance(adj, 4, 0, 3, dist, queue)
+    let edges = graph_edge_count(adj, 4)
+    free(adj)
+    free(dist)
+    free(queue)
+    given hops != 3 || edges != 3 { give 8 }
+
+    // 7. std/color: hex6 parsing, WCAG AA/AAA contrast, invert, mix, CMYK K
+    let white = color_parse_hex6("#FFFFFF")
+    let black = color_parse_hex6("000000")
+    let ratio = color_contrast_ratio_x100(white, black)
+    let mid = color_mix(black, white, 50)
+    given white != 16777215 || black != 0 || !color_wcag_aaa(white, black) || ratio != 2100 || color_r(mid) != 127 { give 9 }
+
+    // 8. std/markdown: heading level, fences, links, inline code, words, reading time
+    let doc = "# Izel\nUse `std/markdown` via [Docs](https://voxdroid.github.io/izel/docs/)\n"
+    given md_heading_level("# Izel") != 1 || !md_is_code_fence("```izel") || md_link_count(doc) != 1 || md_inline_code_count(doc) != 1 || md_word_count(doc) < 5 { give 10 }
+
+    let _ok = log_kv_int(lvl, lvl, "all 8 v0.119.0 modules verified", "total_stdlib_modules", 47)
+    give 0
+}

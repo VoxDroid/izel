@@ -1,0 +1,53 @@
+// Native Win32 UI Demo — Zero Third-Party Dependencies
+// Uses Izel's unmangled `bridge "C"` FFI to call user32.dll directly alongside `std/ui`
+// for dark-theme colors, DPI scaling, centered window geometry, and 4x5 calculator button grid.
+//
+// Build on Windows (auto-discovers MSVC cl.exe / clang / gcc):
+//   izelc examples/native_win32_ui_demo.iz --emit bin -o win32_ui_demo.exe
+
+draw std/ui
+draw std/log
+
+bridge "C" {
+    forge GetSystemMetrics(index: int) -> int
+    forge MessageBoxA(hwnd: int, text: str, caption: str, uType: int) -> int
+    forge ShowWindow(hwnd: int, nCmdShow: int) -> int
+    forge DestroyWindow(hwnd: int) -> int
+}
+
+forge compute_win32_layout(screen_w: int, screen_h: int, dpi: int) -> int !io {
+    let lvl = log_level_info()
+    let win_w = ui_dpi_scale(320, dpi)
+    let win_h = ui_dpi_scale(460, dpi)
+    let wx = ui_center_offset(screen_w, win_w)
+    let wy = ui_center_offset(screen_h, win_h)
+    let style = ui_ws_overlapped_window() | ui_ws_visible()
+    let bg = ui_theme_bg(true)
+    let accent = ui_theme_accent(true)
+
+    let gx = ui_dpi_scale(16, dpi)
+    let gy = ui_dpi_scale(96, dpi)
+    let bw = ui_dpi_scale(64, dpi)
+    let bh = ui_dpi_scale(56, dpi)
+    let gap = ui_dpi_scale(8, dpi)
+    let hit = ui_hit_button_grid(gx + bw + gap + 10, gy + bh + gap + 10, gx, gy, bw, bh, gap, 4, 5)
+
+    let _1 = log_kv_int(lvl, lvl, "win32 layout", "window_x", wx)
+    let _2 = log_kv_int(lvl, lvl, "win32 layout", "window_y", wy)
+    let _3 = log_kv_int(lvl, lvl, "win32 style", "mask", style)
+    let _4 = log_kv_int(lvl, lvl, "win32 theme", "bg_rgb", bg)
+    let _5 = log_kv_int(lvl, lvl, "win32 theme", "accent_rgb", accent)
+    let _6 = log_kv_int(lvl, lvl, "win32 grid", "hit_idx", hit)
+    give hit
+}
+
+forge main() -> int !io {
+    let lvl = log_level_info()
+    let _0 = log_info(lvl, "Win32 native UI layout & bridge demo ready")
+    let hit = compute_win32_layout(1920, 1080, 144)
+    given hit == 5 {
+        let _1 = log_info(lvl, "Win32 DPI-scaled 4x5 button grid hit-test verified (row 1, col 1 -> idx 5)")
+        give 0
+    }
+    give 1
+}

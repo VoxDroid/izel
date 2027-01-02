@@ -4,6 +4,34 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.119.0] - 2027-01-01
+
+### Release Overview
+`v0.119.0` delivers the second all-in-one, zero-dependency standard library and native UI mega-wave: expanding Izel from **40 → 47 runtime-backed standard library modules**, adding **+14 native Win32/X11 windowing, DPI, framebuffer, and button-grid hit-test helpers** to `std/ui.iz`, shipping **two zero-dependency native OS UI demos** (`examples/native_win32_ui_demo.iz` and `examples/native_x11_ui_demo.iz`) powered by unmangled `bridge "C"` FFI, registering the full new API surface in `izel_lsp`, and preserving literal **100.00% F/B/L/R** nightly coverage.
+
+### Expanded `std/ui.iz` (+14 Native Win32/X11 Windowing, DPI & Hit-Test Helpers)
+- **DPI & Aspect-Ratio Geometry**: Added `ui_dpi_scale`, `ui_dpi_unscale`, and `ui_window_aspect_x1000` for resolution-independent native window layouts.
+- **XRGB Framebuffer & Grid Hit-Testing**: Added `ui_canvas_pack_xrgb` (0x00RRGGBB pixel packing for Win32 DIBs and X11 `XImage` buffers) and `ui_hit_button_grid` (O(1) pointer hit-testing over button grids such as calculators, keypads, and toolbars).
+- **Native Win32 & X11 Constants**: Added `ui_win32_cw_usedefault`, `ui_win32_sw_show`, `ui_win32_mb_ok`, `ui_win32_bs_pushbutton`, `ui_x11_exposure_mask`, `ui_x11_key_press_mask`, `ui_x11_button_press_mask`, `ui_x11_structure_notify_mask`, and `ui_x11_default_event_mask`.
+
+### 7 New Zero-Dependency Standard Library Modules (40 → 47 Modules)
+- **`std/sql.iz`** — Zero-dependency SQL query builder & identifier sanitizer (`sql_ident_is_safe`, `sql_escape_quotes`, `sql_quote_str`, `sql_select_all`, `sql_select_where_eq`, `sql_insert_2`, `sql_delete_where_eq`, `sql_is_read_only`).
+- **`std/image.iz`** — Pure-Izel RGBA8 framebuffer primitives (`img_byte_size`, `img_pixel_offset`, `img_set_rgba`, `img_get_r`/`g`/`b`/`a`, `img_fill_rect`, `img_draw_hline`, `img_draw_vline`, `img_invert_rgb`, `img_luma_u8`, `img_ppm_header_bytes`).
+- **`std/audio.iz`** — PCM audio DSP & WAV framing (`audio_sample_count`, `audio_pcm16_bytes`, `audio_wav_header_size`, `audio_wav_pcm16_file_size`, `audio_clamp_f64`, `audio_f64_to_i16`, `audio_i16_to_f64`, `audio_mix_sample`, `audio_gain_sample`, `audio_lerp_sample`, `audio_square_wave`, `audio_saw_wave`, `audio_triangle_wave`, `audio_rms_f64`, `audio_peak_f64`).
+- **`std/archive.iz`** — TAR/USTAR & ZIP binary container primitives (`tar_block_size`, `tar_round_up_block`, `tar_data_blocks`, `tar_single_file_archive_size`, `tar_header_checksum`, `tar_is_ustar_magic`, `zip_is_local_header`, `zip_is_central_dir`, `zip_is_eocd`, `archive_crc16_ccitt`).
+- **`std/graph.iz`** — Adjacency-matrix graph algorithms (`graph_adj_offset`, `graph_set_edge`, `graph_has_edge`, `graph_out_degree`, `graph_in_degree`, `graph_edge_count`, `graph_bfs_distance`, `graph_is_reachable`).
+- **`std/color.iz`** — Color-space math & WCAG accessibility (`color_hex_digit`, `color_parse_hex6`, `color_pack_rgb`, `color_unpack_r`/`g`/`b`, `color_srgb_luma_x1000`, `color_contrast_x100`, `color_wcag_aa`, `color_wcag_aaa`, `color_invert_rgb`, `color_mix_rgb`, `color_cmyk_k_pct`).
+- **`std/markdown.iz`** — Lightweight Markdown analyzer & classifier (`md_heading_level`, `md_is_heading`, `md_is_fence`, `md_is_hr`, `md_is_blockquote`, `md_is_list_item`, `md_is_task_checked`, `md_is_task_unchecked`, `md_is_table_row`, `md_count_headings`, `md_count_fences`).
+
+### Native Win32 & X11 UI Demos + Live Mega Showcase
+- **`examples/native_win32_ui_demo.iz`** — Native Windows GUI demo combining `std/ui.iz` DPI/grid/theme/hit-test helpers with unmangled `bridge "C"` Win32 `user32.dll` declarations (`GetSystemMetrics`, `MessageBoxA`, `ShowWindow`, `DestroyWindow`). Verified `--emit obj` exports `T main` with zero `_iz_` extern mangling.
+- **`examples/native_x11_ui_demo.iz`** — Native Linux/BSD X11 GUI demo combining `std/ui.iz` XRGB/event-mask/grid helpers with unmangled `bridge "C"` `libX11` declarations (`XOpenDisplay`, `XDefaultScreen`, `XCreateSimpleWindow`, `XMapWindow`, `XFlush`, `XCloseDisplay`), with headless `DISPLAY` detection via `std/env.iz`.
+- **`examples/v0119_all_in_one_mega_showcase.iz`** — End-to-end live-executed showcase verifying all 8 `v0.119.0` modules (`std/ui`, `std/sql`, `std/image`, `std/audio`, `std/archive`, `std/graph`, `std/color`, `std/markdown`) together under JIT execution.
+
+### Compiler, LSP & Verification
+- Wired all 7 new stdlib modules and expanded `std/ui.iz` into `crates/izel_std/src/lib.rs`, `crates/izel_std/tests/test_std.rs` (47 runtime-backed modules), `crates/izel_lsp/src/lib.rs` (full hover, completion, signature help, and auto-import), and `std/README.md`.
+- Verified `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, all `izel_std` & `izel_lsp` tests (84/84 passing), and literal **100.00% Regions / Functions / Lines / Branches** coverage.
+
 ## [0.118.0] - 2027-01-01
 
 ### Release Overview

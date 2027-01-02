@@ -224,6 +224,41 @@ pub fn runtime_std_modules() -> &'static [StdModuleEntry] {
             path: "std/matrix.iz",
             status: StdModuleStatus::RuntimeBacked,
         },
+        StdModuleEntry {
+            name: "sql",
+            path: "std/sql.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "image",
+            path: "std/image.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "audio",
+            path: "std/audio.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "archive",
+            path: "std/archive.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "graph",
+            path: "std/graph.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "color",
+            path: "std/color.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
+        StdModuleEntry {
+            name: "markdown",
+            path: "std/markdown.iz",
+            status: StdModuleStatus::RuntimeBacked,
+        },
     ]
 }
 
@@ -243,7 +278,7 @@ mod tests {
     fn runtime_std_catalog_matches_files_on_disk() {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mods = runtime_std_modules();
-        assert_eq!(mods.len(), 40);
+        assert_eq!(mods.len(), 47);
         let mut catalog_paths = std::collections::BTreeSet::new();
         for entry in mods {
             assert_eq!(entry.status, StdModuleStatus::RuntimeBacked);
@@ -1351,6 +1386,109 @@ mod tests {
             let src =
                 fs::read_to_string(root.join(path)).unwrap_or_else(|e| panic!("read {path}: {e}"));
             for sym in syms {
+                assert!(src.contains(sym), "{path} missing {sym}");
+            }
+        }
+    }
+
+    #[test]
+    fn runtime_std_v01190_ui_and_seven_new_modules_surface_verified() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let checks: &[(&str, &[&str])] = &[
+            (
+                "std/ui.iz",
+                &[
+                    "forge ui_dpi_scale(",
+                    "forge ui_dpi_unscale(",
+                    "forge ui_window_aspect_x1000(",
+                    "forge ui_canvas_pack_xrgb(",
+                    "forge ui_hit_button_grid(",
+                    "forge ui_x11_default_event_mask(",
+                ],
+            ),
+            (
+                "std/sql.iz",
+                &[
+                    "forge sql_is_select(",
+                    "forge sql_param_count(",
+                    "forge sql_is_balanced(",
+                    "forge sql_has_where(",
+                    "forge sql_has_injection_risk(",
+                    "forge sql_ident_valid(",
+                ],
+            ),
+            (
+                "std/image.iz",
+                &[
+                    "forge img_buf_size(",
+                    "forge img_set_rgba(",
+                    "forge img_fill_rect(",
+                    "forge img_grayscale_luma(",
+                    "forge img_blend_channel(",
+                    "forge img_invert_rgb(",
+                    "forge img_bmp24_file_size(",
+                ],
+            ),
+            (
+                "std/audio.iz",
+                &[
+                    "forge audio_sample_count(",
+                    "forge audio_wav_pcm16_file_size(",
+                    "forge audio_f64_to_i16(",
+                    "forge audio_square_wave(",
+                    "forge audio_rms_f64(",
+                    "forge audio_peak_f64(",
+                ],
+            ),
+            (
+                "std/archive.iz",
+                &[
+                    "forge tar_block_count(",
+                    "forge tar_header_checksum(",
+                    "forge tar_is_ustar_magic(",
+                    "forge zip_is_local_header(",
+                    "forge archive_crc16_ccitt(",
+                ],
+            ),
+            (
+                "std/graph.iz",
+                &[
+                    "forge graph_set_edge(",
+                    "forge graph_has_edge(",
+                    "forge graph_out_degree(",
+                    "forge graph_edge_count(",
+                    "forge graph_bfs_distance(",
+                    "forge graph_bfs_reachable(",
+                ],
+            ),
+            (
+                "std/color.iz",
+                &[
+                    "forge color_rgb(",
+                    "forge color_parse_hex6(",
+                    "forge color_luminance_x1000(",
+                    "forge color_contrast_ratio_x100(",
+                    "forge color_wcag_aa(",
+                    "forge color_wcag_aaa(",
+                    "forge color_mix(",
+                ],
+            ),
+            (
+                "std/markdown.iz",
+                &[
+                    "forge md_heading_level(",
+                    "forge md_is_code_fence(",
+                    "forge md_link_count(",
+                    "forge md_inline_code_count(",
+                    "forge md_word_count(",
+                    "forge md_reading_time_secs(",
+                ],
+            ),
+        ];
+        for (path, syms) in checks {
+            let src =
+                fs::read_to_string(root.join(path)).unwrap_or_else(|e| panic!("read {path}: {e}"));
+            for sym in *syms {
                 assert!(src.contains(sym), "{path} missing {sym}");
             }
         }

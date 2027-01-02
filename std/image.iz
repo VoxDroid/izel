@@ -1,0 +1,101 @@
+// Izel Zero-Dependency Raster Image & RGBA Pixel Buffer Library (`std/image`)
+// Pure-Izel RGBA8 pixel buffer drawing, alpha blending, luma grayscale, inversion,
+// and PPM / BMP header size calculations.
+
+draw std/mem
+
+forge img_buf_size(w: int, h: int) -> int {
+    given w <= 0 || h <= 0 { give 0 }
+    give w * h * 4
+}
+
+forge img_pixel_offset(w: int, x: int, y: int) -> int {
+    give (y * w + x) * 4
+}
+
+forge img_set_rgba(buf: ptr, w: int, h: int, x: int, y: int, r: int, g: int, b: int, a: int) -> bool {
+    given x < 0 || y < 0 || x >= w || y >= h { give false }
+    let off = img_pixel_offset(w, x, y)
+    write_u8(buf, off, r & 255)
+    write_u8(buf, off + 1, g & 255)
+    write_u8(buf, off + 2, b & 255)
+    write_u8(buf, off + 3, a & 255)
+    give true
+}
+
+forge img_get_r(buf: ptr, w: int, x: int, y: int) -> int { give read_u8(buf, img_pixel_offset(w, x, y)) }
+forge img_get_g(buf: ptr, w: int, x: int, y: int) -> int { give read_u8(buf, img_pixel_offset(w, x, y) + 1) }
+forge img_get_b(buf: ptr, w: int, x: int, y: int) -> int { give read_u8(buf, img_pixel_offset(w, x, y) + 2) }
+forge img_get_a(buf: ptr, w: int, x: int, y: int) -> int { give read_u8(buf, img_pixel_offset(w, x, y) + 3) }
+
+forge img_fill_rect(buf: ptr, w: int, h: int, rx: int, ry: int, rw: int, rh: int, r: int, g: int, b: int, a: int) -> int {
+    let ~written = 0
+    let ~y = ry
+    while y < ry + rh {
+        let ~x = rx
+        while x < rx + rw {
+            given img_set_rgba(buf, w, h, x, y, r, g, b, a) {
+                written += 1
+            }
+            x += 1
+        }
+        y += 1
+    }
+    give written
+}
+
+forge img_draw_hline(buf: ptr, w: int, h: int, x0: int, x1: int, y: int, r: int, g: int, b: int, a: int) -> int {
+    let ~written = 0
+    let ~x = x0
+    while x <= x1 {
+        given img_set_rgba(buf, w, h, x, y, r, g, b, a) {
+            written += 1
+        }
+        x += 1
+    }
+    give written
+}
+
+forge img_draw_vline(buf: ptr, w: int, h: int, x: int, y0: int, y1: int, r: int, g: int, b: int, a: int) -> int {
+    let ~written = 0
+    let ~y = y0
+    while y <= y1 {
+        given img_set_rgba(buf, w, h, x, y, r, g, b, a) {
+            written += 1
+        }
+        y += 1
+    }
+    give written
+}
+
+// Integer Rec.709-like luma approximation: (77*R + 150*G + 29*B) >> 8
+forge img_grayscale_luma(r: int, g: int, b: int) -> int {
+    give ((77 * (r & 255)) + (150 * (g & 255)) + (29 * (b & 255))) >> 8
+}
+
+// Alpha-blends src channel over dst channel with alpha in 0..255.
+forge img_blend_channel(dst: int, src: int, alpha: int) -> int {
+    let inv = 255 - alpha
+    give ((src * alpha) + (dst * inv) + 127) / 255
+}
+
+// Inverts RGB channels of all pixels in place, preserving alpha.
+forge img_invert_rgb(buf: ptr, w: int, h: int) -> int {
+    let total = w * h
+    let ~i = 0
+    while i < total {
+        let off = i * 4
+        write_u8(buf, off, 255 - read_u8(buf, off))
+        write_u8(buf, off + 1, 255 - read_u8(buf, off + 1))
+        write_u8(buf, off + 2, 255 - read_u8(buf, off + 2))
+        i += 1
+    }
+    give total
+}
+
+// Computes uncompressed 24-bit BMP file size (54-byte header + 4-byte padded rows).
+forge img_bmp24_file_size(w: int, h: int) -> int {
+    given w <= 0 || h <= 0 { give 54 }
+    let row_stride = ((w * 3) + 3) & -4
+    give 54 + (row_stride * h)
+}

@@ -47,3 +47,10 @@ This directory contains the **live, runtime-backed standard library modules** lo
 - **`std/compress.iz`**: Pure-Izel lossless RLE compression codec, LZ match-length helper, compression ratio calculator, and RFC 1950 Adler-32 buffer checksum.
 - **`std/stats.iz`**: Pure-Izel statistics & data science over `f64` buffers (mean, min/max/range, variance, stddev, z-score, covariance, Pearson correlation, linear regression, SIMD cosine similarity).
 - **`std/matrix.iz`**: Pure-Izel linear algebra (2D/3D vectors, dot/cross products, 2x2 determinant/trace, dense row-major `f64` identity, transpose, matrix multiply, trace, and Frobenius norm).
+- **`std/sql.iz`**: Zero-dependency SQL statement classifier, bind-parameter counter, parenthesis balance check, `WHERE` detector, identifier validator, and SQL-injection risk scanner.
+- **`std/image.iz`**: Zero-dependency RGBA8 raster pixel buffer drawing (`img_set_rgba`, `img_fill_rect`, `img_draw_hline`/`vline`), luma grayscale, alpha blending, RGB inversion, and 24-bit BMP sizing.
+- **`std/audio.iz`**: Zero-dependency PCM16/WAV audio sizing, `f64`↔`i16` conversion, mixing, gain, oscillators (square/saw/triangle), and RMS/peak signal analysis.
+- **`std/archive.iz`**: Zero-dependency POSIX USTAR TAR block framing & header checksums, ZIP local/central/EOCD signature checks, and CRC-16/CCITT-FALSE.
+- **`std/graph.iz`**: Zero-dependency adjacency-matrix graph primitives, in/out degrees, edge count, density permille, and BFS shortest-path distance & reachability.
+- **`std/color.iz`**: Zero-dependency RGBA packing, `#RRGGBB` hex parser, Rec.709 relative luminance, WCAG AA/AAA contrast ratios, inversion, mixing, and CMYK K percentage.
+- **`std/markdown.iz`**: Zero-dependency Markdown ATX heading levels, code fences, blockquotes, list items, horizontal rules, link & inline-code counts, word count, and reading-time estimation.

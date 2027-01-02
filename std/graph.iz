@@ -1,0 +1,99 @@
+// Izel Zero-Dependency Graph & Pathfinding Library (`std/graph`)
+// Pure-Izel adjacency-matrix graph primitives: edges, degrees, BFS shortest path & reachability,
+// density permille, and connectivity checks over caller-owned byte buffers.
+
+draw std/mem
+
+forge graph_adj_bytes(n: int) -> int {
+    given n <= 0 { give 0 }
+    give n * n
+}
+
+forge graph_adj_offset(n: int, u: int, v: int) -> int {
+    give u * n + v
+}
+
+forge graph_set_edge(adj: ptr, n: int, u: int, v: int, weight: int) -> bool {
+    given u < 0 || v < 0 || u >= n || v >= n { give false }
+    write_u8(adj, graph_adj_offset(n, u, v), weight & 255)
+    give true
+}
+
+forge graph_has_edge(adj: ptr, n: int, u: int, v: int) -> bool {
+    given u < 0 || v < 0 || u >= n || v >= n { give false }
+    give read_u8(adj, graph_adj_offset(n, u, v)) != 0
+}
+
+forge graph_out_degree(adj: ptr, n: int, u: int) -> int {
+    given u < 0 || u >= n { give 0 }
+    let ~deg = 0
+    let ~v = 0
+    while v < n {
+        given graph_has_edge(adj, n, u, v) { deg += 1 }
+        v += 1
+    }
+    give deg
+}
+
+forge graph_in_degree(adj: ptr, n: int, v: int) -> int {
+    given v < 0 || v >= n { give 0 }
+    let ~deg = 0
+    let ~u = 0
+    while u < n {
+        given graph_has_edge(adj, n, u, v) { deg += 1 }
+        u += 1
+    }
+    give deg
+}
+
+forge graph_edge_count(adj: ptr, n: int) -> int {
+    let ~cnt = 0
+    let ~u = 0
+    while u < n {
+        cnt += graph_out_degree(adj, n, u)
+        u += 1
+    }
+    give cnt
+}
+
+// Directed graph density in permille (0..1000).
+forge graph_density_permille(adj: ptr, n: int) -> int {
+    given n <= 1 { give 0 }
+    let max_edges = n * (n - 1)
+    give (graph_edge_count(adj, n) * 1000) / max_edges
+}
+
+// Unweighted BFS shortest hop distance from `src` to `dst` using caller scratch buffers
+// `dist` (n bytes, 255 = unvisited) and `queue` (n bytes). Returns hops or -1 if unreachable.
+forge graph_bfs_distance(adj: ptr, n: int, src: int, dst: int, dist: ptr, queue: ptr) -> int {
+    given src < 0 || dst < 0 || src >= n || dst >= n || n > 250 { give -1 }
+    let ~i = 0
+    while i < n {
+        write_u8(dist, i, 255)
+        i += 1
+    }
+    write_u8(dist, src, 0)
+    write_u8(queue, 0, src)
+    let ~head = 0
+    let ~tail = 1
+    while head < tail {
+        let cur = read_u8(queue, head)
+        head += 1
+        let d = read_u8(dist, cur)
+        given cur == dst { give d }
+        let ~nb = 0
+        while nb < n {
+            given graph_has_edge(adj, n, cur, nb) && read_u8(dist, nb) == 255 {
+                write_u8(dist, nb, d + 1)
+                write_u8(queue, tail, nb)
+                tail += 1
+            }
+            nb += 1
+        }
+    }
+    give -1
+}
+
+forge graph_bfs_reachable(adj: ptr, n: int, src: int, dst: int, dist: ptr, queue: ptr) -> bool {
+    give graph_bfs_distance(adj, n, src, dst, dist, queue) >= 0
+}
