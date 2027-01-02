@@ -24,13 +24,14 @@ pub struct MirLowerer {
     vars: HashMap<DefId, Local>,
     pub check_contracts: bool,
     current_ensures: Vec<HirExpr>,
-    loop_stack: Vec<(BlockId, BlockId, usize)>,
+    loop_stack: Vec<(BlockId, BlockId, usize, usize)>,
     active_zones: Vec<String>,
     active_bind_params: Vec<String>,
     active_each_vars: Vec<(String, Local)>,
     drop_scopes: Vec<Vec<(Local, String)>>,
     local_decl_scope: HashMap<Local, usize>,
     pub drop_hooks: HashMap<DefId, String>,
+    last_yielded_drop: Option<(Local, String)>,
 }
 
 impl Default for MirLowerer {
@@ -61,6 +62,7 @@ impl MirLowerer {
             drop_scopes: Vec::new(),
             local_decl_scope: HashMap::new(),
             drop_hooks: HashMap::new(),
+            last_yielded_drop: None,
         }
     }
 
@@ -76,8 +78,9 @@ impl MirLowerer {
             | "read_stdin" | "native_read_file" | "vec_new" | "vec_reserve" | "vec_push_grow"
             | "intmap_new" | "map_new" | "env_get_or" | "net_tcp_read" | "https_request"
             | "https_get" | "https_post_json" | "http_get_url" | "str_join2" | "fs_read_text"
-            | "json_get_str" | "json_obj_join" | "json_kv_str" | "json_kv_int" | "json_kv_bool"
-            | "json_obj_wrap" | "json_arr_wrap" => Some("__izel_auto_free"),
+            | "json_get_str" | "json_get_str_or" | "json_escape" | "json_quote"
+            | "json_obj_join" | "http_body" | "http_query_pair" | "json_kv_str" | "json_kv_int"
+            | "json_kv_bool" | "json_obj_wrap" | "json_arr_wrap" => Some("__izel_auto_free"),
             "zone_new" => Some("zone_free"),
             "strmap_new" | "strmap_put_grow" => Some("strmap_free"),
             _ => None,
@@ -173,16 +176,93 @@ impl MirLowerer {
         self.drop_scopes.iter().any(|s| !s.is_empty())
     }
 
+    fn emit_zone_exits_from(&mut self, min_depth: usize) {
+        if self.body.blocks[self.current_block].terminator.is_some() {
+            return;
+        }
+        let zones: Vec<String> = self.active_zones[min_depth..]
+            .iter()
+            .rev()
+            .cloned()
+            .collect();
+        for z in zones {
+            self.body.blocks[self.current_block]
+                .instructions
+                .push(Instruction::ZoneExit(z));
+        }
+    }
+
+    fn emit_scope_drops(&mut self, scope: Vec<(Local, String)>) {
+        if self.body.blocks[self.current_block].terminator.is_some() {
+            return;
+        }
+        for (local, drop_fn) in scope.into_iter().rev() {
+            let op = self.drop_operand_for(local);
+            self.body.blocks[self.current_block]
+                .instructions
+                .push(Instruction::Call(None, drop_fn, vec![op]));
+        }
+    }
+
+    fn peek_drop_fn_for_expr(&self, val_expr: &HirExpr) -> Option<String> {
+        match val_expr {
+            HirExpr::Call(callee, _, _, _) => {
+                if let HirExpr::Ident(callee_name, _, _, _) = callee.as_ref() {
+                    if let Some(df) = Self::auto_drop_fn_for_call(callee_name) {
+                        return Some(df.to_string());
+                    }
+                }
+                None
+            }
+            HirExpr::Block { block, .. } | HirExpr::Zone { body: block, .. } => block
+                .expr
+                .as_deref()
+                .and_then(|t| self.peek_drop_fn_for_expr(t)),
+            HirExpr::Given {
+                then_block,
+                else_expr: Some(el),
+                ..
+            } => {
+                let then_df = then_block
+                    .expr
+                    .as_deref()
+                    .and_then(|t| self.peek_drop_fn_for_expr(t))?;
+                let else_df = self.peek_drop_fn_for_expr(el)?;
+                (then_df == else_df).then_some(then_df)
+            }
+            HirExpr::Branch { arms, .. } => {
+                let first = arms.first()?;
+                let expected = self.peek_drop_fn_for_expr(&first.body)?;
+                arms[1..]
+                    .iter()
+                    .all(|arm| {
+                        self.peek_drop_fn_for_expr(&arm.body).as_deref() == Some(expected.as_str())
+                    })
+                    .then_some(expected)
+            }
+            _ => None,
+        }
+    }
+
     fn resolve_drop_fn_for_binding(
         &mut self,
         val_expr: &HirExpr,
         local_ty: &Type,
     ) -> Option<String> {
+        let yielded = self.last_yielded_drop.take();
         match val_expr {
             HirExpr::Ident(_, src_def_id, _, _) => {
                 if let Some(&src_local) = self.vars.get(src_def_id) {
-                    if let Some(df) = self.untrack_drop(src_local) {
-                        return Some(df);
+                    let cur_depth = self.drop_scopes.len().saturating_sub(1);
+                    let src_depth = self
+                        .local_decl_scope
+                        .get(&src_local)
+                        .copied()
+                        .unwrap_or(cur_depth);
+                    if src_depth >= cur_depth {
+                        if let Some(df) = self.untrack_drop(src_local) {
+                            return Some(df);
+                        }
                     }
                 }
             }
@@ -194,33 +274,18 @@ impl MirLowerer {
                 }
             }
             HirExpr::Block { block, .. } | HirExpr::Zone { body: block, .. } => {
+                if let Some((_, df)) = yielded {
+                    return Some(df);
+                }
                 if let Some(tail) = &block.expr {
                     if let Some(df) = self.resolve_drop_fn_for_binding(tail, local_ty) {
                         return Some(df);
                     }
                 }
             }
-            HirExpr::Given {
-                then_block,
-                else_expr,
-                ..
-            } => {
-                if let Some(tail) = &then_block.expr {
-                    if let Some(df) = self.resolve_drop_fn_for_binding(tail, local_ty) {
-                        return Some(df);
-                    }
-                }
-                if let Some(el) = else_expr {
-                    if let Some(df) = self.resolve_drop_fn_for_binding(el, local_ty) {
-                        return Some(df);
-                    }
-                }
-            }
-            HirExpr::Branch { arms, .. } => {
-                for arm in arms {
-                    if let Some(df) = self.resolve_drop_fn_for_binding(&arm.body, local_ty) {
-                        return Some(df);
-                    }
+            HirExpr::Given { .. } | HirExpr::Branch { .. } => {
+                if let Some(df) = self.peek_drop_fn_for_expr(val_expr) {
+                    return Some(df);
                 }
             }
             _ => {}
@@ -240,6 +305,7 @@ impl MirLowerer {
         self.active_each_vars.clear();
         self.drop_scopes.clear();
         self.local_decl_scope.clear();
+        self.last_yielded_drop = None;
         self.current_ensures = forge.ensures.clone();
         self.body.arg_count = forge.params.len();
         self.forge_name = forge.name.clone();
@@ -451,7 +517,9 @@ impl MirLowerer {
         let scope = self.drop_scopes.pop().unwrap_or_default();
         if self.body.blocks[self.current_block].terminator.is_none() {
             for (local, drop_fn) in scope.into_iter().rev() {
-                if yielded_local != Some(local) {
+                if yielded_local == Some(local) {
+                    self.last_yielded_drop = Some((local, drop_fn));
+                } else {
                     let op = self.drop_operand_for(local);
                     self.body.blocks[self.current_block]
                         .instructions
@@ -474,6 +542,9 @@ impl MirLowerer {
                 if let Some(val_expr) = init {
                     let rvalue = self.lower_expr(val_expr);
                     let local = if let Some(&existing) = self.vars.get(def_id) {
+                        if let Some(old_df) = self.untrack_drop(existing) {
+                            self.emit_scope_drops(vec![(existing, old_df)]);
+                        }
                         existing
                     } else {
                         let mut local_ty = if matches!(ty, Type::Error | Type::Var(_)) {
@@ -590,7 +661,12 @@ impl MirLowerer {
                 let _ = self.lower_expr(target);
             }
             HirStmt::Expr(expr) => {
-                self.lower_expr(expr);
+                let rv = self.lower_expr(expr);
+                if let Some(df) = self.peek_drop_fn_for_expr(expr) {
+                    if let Rvalue::Use(Operand::Move(l) | Operand::Copy(l)) = rv {
+                        self.emit_scope_drops(vec![(l, df)]);
+                    }
+                }
             }
         }
     }
@@ -937,8 +1013,13 @@ impl MirLowerer {
                     .add_edge(false_bb, join_bb, ControlFlow::Unconditional);
                 self.body.blocks[false_bb].terminator = Some(Terminator::Goto(join_bb));
 
+                let saved_drops = self.drop_scopes.clone();
                 self.current_block = rhs_bb;
+                self.drop_scopes.push(Vec::new());
                 let rr = self.lower_expr(right);
+                let rhs_scope = self.drop_scopes.pop().unwrap_or_default();
+                self.emit_scope_drops(rhs_scope);
+                self.drop_scopes = saved_drops;
                 self.body.blocks[self.current_block]
                     .instructions
                     .push(Instruction::Assign(res_local, rr));
@@ -996,8 +1077,13 @@ impl MirLowerer {
                     .add_edge(true_bb, join_bb, ControlFlow::Unconditional);
                 self.body.blocks[true_bb].terminator = Some(Terminator::Goto(join_bb));
 
+                let saved_drops = self.drop_scopes.clone();
                 self.current_block = rhs_bb;
+                self.drop_scopes.push(Vec::new());
                 let rr = self.lower_expr(right);
+                let rhs_scope = self.drop_scopes.pop().unwrap_or_default();
+                self.emit_scope_drops(rhs_scope);
+                self.drop_scopes = saved_drops;
                 self.body.blocks[self.current_block]
                     .instructions
                     .push(Instruction::Assign(res_local, rr));
@@ -1142,6 +1228,10 @@ impl MirLowerer {
                 }
 
                 let consumed = Self::consumed_arg_indices(&callee_name);
+                let preserves_arg0 = matches!(
+                    callee_name.as_str(),
+                    "vec_push_grow" | "vec_reserve" | "strmap_put_grow"
+                );
                 let is_drop_hook = self.drop_hooks.values().any(|f| f == &callee_name);
                 for (idx, op) in operands.iter().enumerate() {
                     if let Operand::Copy(l) | Operand::Move(l) = op {
@@ -1150,15 +1240,14 @@ impl MirLowerer {
                                 self.body.locals.get(l.0).map(|d| &d.ty),
                                 Some(Type::Adt(d)) if self.drop_hooks.get(d).is_some_and(|f| f == &callee_name)
                             );
-                        if consumed.contains(&idx) || is_matching_drop_hook {
+                        if consumed.contains(&idx)
+                            || (idx == 0 && preserves_arg0)
+                            || is_matching_drop_hook
+                        {
                             self.untrack_drop(*l);
                         }
                     }
                 }
-                let preserves_arg0 = matches!(
-                    callee_name.as_str(),
-                    "vec_push_grow" | "vec_reserve" | "strmap_put_grow"
-                );
                 let ret_rv = if let Type::Prim(PrimType::Void) = ret_ty {
                     self.body.blocks[self.current_block]
                         .instructions
@@ -1254,11 +1343,13 @@ impl MirLowerer {
                         _ => None,
                     };
                     self.emit_drops_from_depth(0, skip);
+                    self.emit_zone_exits_from(0);
                     self.body.blocks[self.current_block].terminator =
                         Some(Terminator::Return(Some(op)));
                     Rvalue::Use(Operand::Constant(Constant::Int(0)))
                 } else {
                     self.emit_drops_from_depth(0, None);
+                    self.emit_zone_exits_from(0);
                     self.body.blocks[self.current_block].terminator =
                         Some(Terminator::Return(None));
                     Rvalue::Use(Operand::Constant(Constant::Int(0)))
@@ -1415,8 +1506,12 @@ impl MirLowerer {
 
                 let saved_drop_scopes = self.drop_scopes.clone();
                 self.current_block = body_id;
-                self.loop_stack
-                    .push((cond_id, exit_id, self.drop_scopes.len()));
+                self.loop_stack.push((
+                    cond_id,
+                    exit_id,
+                    self.drop_scopes.len(),
+                    self.active_zones.len(),
+                ));
                 self.lower_block(body);
                 self.loop_stack.pop();
                 self.drop_scopes = saved_drop_scopes;
@@ -1450,8 +1545,12 @@ impl MirLowerer {
 
                 let saved_drop_scopes = self.drop_scopes.clone();
                 self.current_block = body_id;
-                self.loop_stack
-                    .push((body_id, exit_id, self.drop_scopes.len()));
+                self.loop_stack.push((
+                    body_id,
+                    exit_id,
+                    self.drop_scopes.len(),
+                    self.active_zones.len(),
+                ));
                 self.lower_block(body);
                 self.loop_stack.pop();
                 self.drop_scopes = saved_drop_scopes;
@@ -1547,8 +1646,12 @@ impl MirLowerer {
                 let saved_drop_scopes = self.drop_scopes.clone();
                 self.current_block = body_id;
                 self.active_each_vars.push((var.clone(), item_local));
-                self.loop_stack
-                    .push((cond_id, exit_id, self.drop_scopes.len()));
+                self.loop_stack.push((
+                    cond_id,
+                    exit_id,
+                    self.drop_scopes.len(),
+                    self.active_zones.len(),
+                ));
                 self.lower_block(body);
                 self.loop_stack.pop();
                 self.active_each_vars.pop();
@@ -1567,8 +1670,9 @@ impl MirLowerer {
                 Rvalue::Use(Operand::Constant(Constant::Bool(false)))
             }
             HirExpr::Break => {
-                if let Some(&(_, exit_id, drop_depth)) = self.loop_stack.last() {
+                if let Some(&(_, exit_id, drop_depth, zone_depth)) = self.loop_stack.last() {
                     self.emit_drops_from_depth(drop_depth, None);
+                    self.emit_zone_exits_from(zone_depth);
                     self.body.blocks.add_edge(
                         self.current_block,
                         exit_id,
@@ -1580,8 +1684,9 @@ impl MirLowerer {
                 Rvalue::Use(Operand::Constant(Constant::Bool(false)))
             }
             HirExpr::Next => {
-                if let Some(&(continue_id, _, drop_depth)) = self.loop_stack.last() {
+                if let Some(&(continue_id, _, drop_depth, zone_depth)) = self.loop_stack.last() {
                     self.emit_drops_from_depth(drop_depth, None);
+                    self.emit_zone_exits_from(zone_depth);
                     self.body.blocks.add_edge(
                         self.current_block,
                         continue_id,
@@ -1699,9 +1804,13 @@ impl MirLowerer {
                         }
                     }
 
+                    let saved_arm_drops = self.drop_scopes.clone();
+                    self.drop_scopes.push(Vec::new());
                     for (name, def_id, bty) in &arm.bindings {
                         let local = self.new_local(name.clone(), bty.clone());
                         self.write_variable(*def_id, local);
+                        self.local_decl_scope
+                            .insert(local, self.drop_scopes.len() - 1);
                         self.body.blocks[self.current_block].instructions.push(
                             Instruction::Assign(local, Rvalue::Use(Operand::Copy(target_local))),
                         );
@@ -1730,12 +1839,14 @@ impl MirLowerer {
                     }
 
                     let arm_rv = self.lower_expr(&arm.body);
+                    let arm_scope = self.drop_scopes.pop().unwrap_or_default();
                     if self.body.blocks[self.current_block].terminator.is_none() {
                         if let Some(br) = branch_res {
                             self.body.blocks[self.current_block]
                                 .instructions
                                 .push(Instruction::Assign(br, arm_rv));
                         }
+                        self.emit_scope_drops(arm_scope);
                         self.body.blocks.add_edge(
                             self.current_block,
                             join_id,
@@ -1744,6 +1855,7 @@ impl MirLowerer {
                         self.body.blocks[self.current_block].terminator =
                             Some(Terminator::Goto(join_id));
                     }
+                    self.drop_scopes = saved_arm_drops;
                 }
 
                 self.current_block = join_id;
@@ -1819,6 +1931,7 @@ impl MirLowerer {
                         ));
                     }
 
+                    let saved_seek_drops = self.drop_scopes.clone();
                     self.current_block = catch_bb;
                     if let Some(var_name) = catch_var {
                         let local = self.new_local(var_name.clone(), Type::Error);
@@ -1839,6 +1952,7 @@ impl MirLowerer {
                         self.body.blocks[self.current_block].terminator =
                             Some(Terminator::Goto(join_bb));
                     }
+                    self.drop_scopes = saved_seek_drops;
                     self.current_block = join_bb;
                 }
                 try_rv
@@ -6399,7 +6513,182 @@ mod tests {
                 span: sp,
             };
             let _ = l2.lower_forge(&f_cov2);
-            assert_eq!(count_calls(&b_cov, "__izel_auto_free"), 2);
+            // Mixed static-literal / heap-alloc arms must NOT unsafely emit __izel_auto_free
+            assert_eq!(count_calls(&b_cov, "__izel_auto_free"), 0);
+
+            // Uniform heap-alloc arms in Given & Branch + block-yielded let + discarded Expr + Let overwrite + zone early exit
+            let mut l3 = MirLowerer::new();
+            let make_c3 = || {
+                HirExpr::Call(
+                    Box::new(HirExpr::Ident(
+                        "concat".to_string(),
+                        DefId(91550),
+                        str_ty.clone(),
+                        sp,
+                    )),
+                    vec![
+                        HirExpr::Literal(Literal::Str("a".to_string())),
+                        HirExpr::Literal(Literal::Str("b".to_string())),
+                    ],
+                    vec![],
+                    str_ty.clone(),
+                )
+            };
+            let f_uniform = HirForge {
+                name: "track_a_uniform_and_zone_exits".to_string(),
+                def_id: DefId(91551),
+                params: vec![],
+                ret_type: i32_ty.clone(),
+                body: Some(HirBlock {
+                    stmts: vec![
+                        // Uniform Given arms -> tracked
+                        HirStmt::Let {
+                            name: "g_both".to_string(),
+                            def_id: DefId(91552),
+                            ty: str_ty.clone(),
+                            init: Some(HirExpr::Given {
+                                cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
+                                then_block: HirBlock {
+                                    stmts: vec![],
+                                    expr: Some(Box::new(make_c3())),
+                                    span: sp,
+                                },
+                                else_expr: Some(Box::new(make_c3())),
+                                ty: str_ty.clone(),
+                            }),
+                            span: sp,
+                        },
+                        // Uniform Branch arms -> tracked
+                        HirStmt::Let {
+                            name: "br_both".to_string(),
+                            def_id: DefId(91553),
+                            ty: str_ty.clone(),
+                            init: Some(HirExpr::Branch {
+                                target: Box::new(HirExpr::Literal(Literal::Int(1))),
+                                arms: vec![
+                                    HirArm {
+                                        pattern: Pattern::Literal(Literal::Int(0)),
+                                        bindings: vec![],
+                                        guard: None,
+                                        body: make_c3(),
+                                    },
+                                    HirArm {
+                                        pattern: Pattern::Wildcard,
+                                        bindings: vec![],
+                                        guard: None,
+                                        body: make_c3(),
+                                    },
+                                ],
+                                ty: str_ty.clone(),
+                            }),
+                            span: sp,
+                        },
+                        // Block-yielded inner let -> drop ownership transferred to outer binding
+                        HirStmt::Let {
+                            name: "yielded".to_string(),
+                            def_id: DefId(91554),
+                            ty: str_ty.clone(),
+                            init: Some(HirExpr::Block {
+                                block: HirBlock {
+                                    stmts: vec![HirStmt::Let {
+                                        name: "inner".to_string(),
+                                        def_id: DefId(91555),
+                                        ty: str_ty.clone(),
+                                        init: Some(make_c3()),
+                                        span: sp,
+                                    }],
+                                    expr: Some(Box::new(HirExpr::Ident(
+                                        "inner".to_string(),
+                                        DefId(91555),
+                                        str_ty.clone(),
+                                        sp,
+                                    ))),
+                                    span: sp,
+                                },
+                                ty: str_ty.clone(),
+                            }),
+                            span: sp,
+                        },
+                        // Overwrite existing DefId via Let -> old value dropped
+                        HirStmt::Let {
+                            name: "yielded".to_string(),
+                            def_id: DefId(91554),
+                            ty: str_ty.clone(),
+                            init: Some(make_c3()),
+                            span: sp,
+                        },
+                        // Discarded allocating call statement -> immediately dropped
+                        HirStmt::Expr(make_c3()),
+                        // Inner-scope alias of outer owned binding must NOT free outer early
+                        HirStmt::Expr(HirExpr::Block {
+                            block: HirBlock {
+                                stmts: vec![HirStmt::Let {
+                                    name: "alias_outer".to_string(),
+                                    def_id: DefId(91556),
+                                    ty: str_ty.clone(),
+                                    init: Some(HirExpr::Ident(
+                                        "g_both".to_string(),
+                                        DefId(91552),
+                                        str_ty.clone(),
+                                        sp,
+                                    )),
+                                    span: sp,
+                                }],
+                                expr: None,
+                                span: sp,
+                            },
+                            ty: void_ty.clone(),
+                        }),
+                        // Short-circuit And/Or with allocating RHS block
+                        HirStmt::Expr(HirExpr::Binary(
+                            BinaryOp::And,
+                            Box::new(HirExpr::Literal(Literal::Bool(true))),
+                            Box::new(HirExpr::Block {
+                                block: HirBlock {
+                                    stmts: vec![HirStmt::Let {
+                                        name: "and_tmp_s".to_string(),
+                                        def_id: DefId(91557),
+                                        ty: str_ty.clone(),
+                                        init: Some(make_c3()),
+                                        span: sp,
+                                    }],
+                                    expr: Some(Box::new(HirExpr::Literal(Literal::Bool(true)))),
+                                    span: sp,
+                                },
+                                ty: Type::Prim(PrimType::Bool),
+                            }),
+                            Type::Prim(PrimType::Bool),
+                        )),
+                        // Zone with early return -> ZoneExit emitted
+                        HirStmt::Expr(HirExpr::Zone {
+                            name: "z_ret".to_string(),
+                            body: HirBlock {
+                                stmts: vec![HirStmt::Expr(HirExpr::Return(Some(Box::new(
+                                    HirExpr::Literal(Literal::Int(7)),
+                                ))))],
+                                expr: None,
+                                span: sp,
+                            },
+                            ty: i32_ty.clone(),
+                        }),
+                    ],
+                    expr: Some(Box::new(HirExpr::Literal(Literal::Int(0)))),
+                    span: sp,
+                }),
+                requires: vec![],
+                ensures: vec![],
+                attributes: vec![],
+                name_span: sp,
+                span: sp,
+            };
+            let b_uni = l3.lower_forge(&f_uniform);
+            assert!(count_calls(&b_uni, "__izel_auto_free") >= 5);
+            let has_zone_exit = b_uni.blocks.node_weights().any(|bb| {
+                bb.instructions
+                    .iter()
+                    .any(|ins| matches!(ins, Instruction::ZoneExit(z) if z == "z_ret"))
+            });
+            assert!(has_zone_exit);
         }
 
         // 6. Close remaining 5 branches (L525 F, L537 F, L1084 F, L1151 F, L1176 idx!=0)

@@ -60,7 +60,7 @@ forge http_is_ok(resp: str) -> bool {
 }
 
 // Sends a raw HTTP/1.1 request payload to `host:port` and returns the raw response string.
-// Caller should release the returned string via `http_free_str`.
+// Returned string is automatically released by RAII at scope exit (or explicitly via `http_free_str`).
 forge http_raw_request(host: str, port: int, raw_req: str, timeout_ms: int) -> str {
     given http_has_invalid_host(host) || port < 1 || port > 65535 || timeout_ms < 0 {
         let ignored = http_raw_set_io_last_status(-1);

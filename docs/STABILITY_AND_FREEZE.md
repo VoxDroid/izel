@@ -8,11 +8,11 @@
 
 ## 1. Language Freeze Scope
 
-Starting with **`v0.28.0`**, the core Izel language grammar, type system, effect annotations, memory/zone model, witness erasure rules, and contract attributes are **frozen** ahead of `v1.0.0`:
+Starting with **`v0.28.0`**, the core Izel language grammar, type system, effect annotations, memory/zone model, witness erasure rules, and contract attributes are **frozen** for `v1.0.0`:
 
 - **Frozen Surface Syntax**: `forge`, `let`, `let ~`, `give`, `given`, `else`, `while`, `zone`, `ward`, `draw`, `@requires`, `@ensures`, `@test`, `@bench`, and effect markers (`!io`, `!alloc`, `!net`, `!unsafe`).
 - **Normative Specification Binding**: Every chapter in `docs/spec/01-lexical.md` through `docs/spec/09-duality.md` and Appendices A–C is mapped 1:1 to executable compiler tests in `crates/izel_driver/tests/test_spec_conformance.rs` (tracked in `docs/SPEC_CONFORMANCE_MATRIX.md`).
-- **Breaking Change Policy**: No breaking syntax or semantic changes are permitted on the `v0.28.x`–`v1.0.0` stabilization track unless required to close a soundness hole or memory-safety defect.
+- **Breaking Change Policy**: No breaking syntax or semantic changes are permitted on the `v1.x` stability track unless required to close a soundness hole or memory-safety defect.
 
 ---
 
@@ -45,7 +45,7 @@ Compiled Izel binaries and JIT modules interact with the Izel C-ABI runtime (`iz
 
 ---
 
-## 4. Verification Gates for Pre-1.0 Releases
+## 4. Verification Gates for `v1.0.0+` Releases
 
 Every release from `v0.28.0` onward must pass:
 1. `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`.

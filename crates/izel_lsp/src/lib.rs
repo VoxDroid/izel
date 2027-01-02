@@ -744,8 +744,8 @@ const BUILTIN_STD_SIGNATURES: &[(&str, &str)] = &[
     ("audio_wav_pcm16_file_size", "forge audio_wav_pcm16_file_size(sample_rate: int, duration_ms: int, channels: int) -> int (std/audio)"),
     ("audio_f64_to_i16", "forge audio_f64_to_i16(x: f64) -> int (std/audio)"),
     ("audio_square_wave", "forge audio_square_wave(phase: f64) -> f64 (std/audio)"),
-    ("audio_rms_f64", "forge audio_rms_f64(buf: *u8, n: int) -> f64 (std/audio)"),
-    ("audio_peak_f64", "forge audio_peak_f64(buf: *u8, n: int) -> f64 (std/audio)"),
+    ("audio_rms_f64", "forge audio_rms_f64(buf: ptr, n: int) -> f64 (std/audio)"),
+    ("audio_peak_f64", "forge audio_peak_f64(buf: ptr, n: int) -> f64 (std/audio)"),
     // std/archive
     ("tar_block_count", "forge tar_block_count(byte_len: int) -> int (std/archive)"),
     ("tar_header_checksum", "forge tar_header_checksum(hdr: ptr) -> int (std/archive)"),
@@ -11027,16 +11027,15 @@ let x: fo";
                     })
                     .collect()
             };
-            let after_arrow = sig[close + 1..]
-                .split_once("->")
-                .expect("signature missing '->'")
-                .1
-                .trim();
-            let ret_type = after_arrow
-                .split(|c: char| c.is_whitespace() || c == '{')
-                .next()
-                .expect("missing return type")
-                .to_string();
+            let ret_type = match sig[close + 1..].split_once("->") {
+                Some((_, after_arrow)) => after_arrow
+                    .trim()
+                    .split(|c: char| c.is_whitespace() || c == '{')
+                    .next()
+                    .unwrap_or("void")
+                    .to_string(),
+                None => "void".to_string(),
+            };
             (param_types, ret_type)
         }
 
@@ -11069,6 +11068,37 @@ let x: fo";
         ];
 
         assert_eq!(expected.len(), 24);
+        // Verify all BUILTIN_STD_SIGNATURES entries against their std/*.iz declarations
+        let mut checked_all = 0usize;
+        for &(func, lsp_sig) in BUILTIN_STD_SIGNATURES {
+            if let Some(mod_part) = lsp_sig
+                .rsplit("(std/")
+                .next()
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                let p = std_dir.join(format!("{mod_part}.iz"));
+                if p.is_file() {
+                    let src = std::fs::read_to_string(&p)
+                        .unwrap_or_else(|e| panic!("failed to read {}: {e}", p.display()));
+                    let needle = format!("forge {func}(");
+                    let std_line = src
+                        .lines()
+                        .map(str::trim)
+                        .find(|l| l.starts_with(&needle))
+                        .unwrap_or_else(|| panic!("missing `{needle}` in std/{mod_part}.iz"));
+                    assert_eq!(
+                        parse_forge_types(lsp_sig),
+                        parse_forge_types(std_line),
+                        "LSP signature mismatch for `{func}` in std/{mod_part}.iz: lsp=`{lsp_sig}` vs std=`{std_line}`"
+                    );
+                    checked_all += 1;
+                }
+            }
+        }
+        assert!(
+            checked_all >= 294,
+            "expected >= 294 std signatures verified, got {checked_all}"
+        );
         for (file, func) in expected {
             let src = std::fs::read_to_string(std_dir.join(file))
                 .unwrap_or_else(|e| panic!("failed to read std/{file}: {e}"));

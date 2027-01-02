@@ -1554,7 +1554,7 @@ fn test_v100_track_a_raii_soundness_and_coverage() {
             span: sp,
         };
         let _ = l2.lower_forge(&f_cov2);
-        assert_eq!(count_calls(&b_cov, "__izel_auto_free"), 2);
+        assert_eq!(count_calls(&b_cov, "__izel_auto_free"), 0);
     }
 
     // 6. Close remaining 5 branches (L525 F, L537 F, L1084 F, L1151 F, L1176 idx!=0)
@@ -1696,4 +1696,197 @@ fn test_v100_track_a_raii_soundness_and_coverage() {
         let b_edge = lowerer.lower_forge(&f_edge);
         assert!(count_calls(&b_edge, "__izel_auto_free") >= 1);
     }
+}
+
+#[test]
+fn test_v100_raii_scope_drops_and_peek_drop_fn_coverage() {
+    use izel_hir::{HirArm, HirBlock, HirExpr, HirForge, HirStmt};
+    use izel_mir::lower::MirLowerer;
+    use izel_parser::ast::{BinaryOp, Literal, Pattern};
+    use izel_resolve::DefId;
+    use izel_span::Span;
+
+    let sp = Span::dummy();
+    let ptr_ty = Type::Prim(PrimType::I64);
+    let i32_ty = Type::Prim(PrimType::I32);
+    let bool_ty = Type::Prim(PrimType::Bool);
+    let str_concat_call = || {
+        HirExpr::Call(
+            Box::new(HirExpr::Ident(
+                "str_concat".to_string(),
+                DefId(92001),
+                Type::Error,
+                sp,
+            )),
+            vec![],
+            vec![],
+            ptr_ty.clone(),
+        )
+    };
+    let non_alloc_call = HirExpr::Call(
+        Box::new(HirExpr::Ident(
+            "plain_fn".to_string(),
+            DefId(92002),
+            Type::Error,
+            sp,
+        )),
+        vec![],
+        vec![],
+        i32_ty.clone(),
+    );
+    let indirect_call = HirExpr::Call(
+        Box::new(HirExpr::Literal(Literal::Int(0))),
+        vec![],
+        vec![],
+        i32_ty.clone(),
+    );
+    let block_returning_alloc = HirExpr::Block {
+        block: HirBlock {
+            stmts: vec![],
+            expr: Some(Box::new(str_concat_call())),
+            span: sp,
+        },
+        ty: ptr_ty.clone(),
+    };
+    let rhs_block_with_local_and_ret = HirExpr::Block {
+        block: HirBlock {
+            stmts: vec![
+                HirStmt::Let {
+                    name: "tmp_s".to_string(),
+                    def_id: DefId(92010),
+                    ty: ptr_ty.clone(),
+                    init: Some(str_concat_call()),
+                    span: sp,
+                },
+                HirStmt::Expr(HirExpr::Return(Some(Box::new(HirExpr::Literal(
+                    Literal::Int(1),
+                ))))),
+            ],
+            expr: None,
+            span: sp,
+        },
+        ty: bool_ty.clone(),
+    };
+    let rhs_block_with_local = HirExpr::Block {
+        block: HirBlock {
+            stmts: vec![HirStmt::Let {
+                name: "tmp_s2".to_string(),
+                def_id: DefId(92011),
+                ty: ptr_ty.clone(),
+                init: Some(str_concat_call()),
+                span: sp,
+            }],
+            expr: Some(Box::new(HirExpr::Literal(Literal::Bool(true)))),
+            span: sp,
+        },
+        ty: bool_ty.clone(),
+    };
+    let branch_with_local_drop = HirExpr::Branch {
+        target: Box::new(HirExpr::Literal(Literal::Int(1))),
+        arms: vec![
+            HirArm {
+                pattern: Pattern::Literal(Literal::Int(0)),
+                bindings: vec![],
+                guard: None,
+                body: HirExpr::Block {
+                    block: HirBlock {
+                        stmts: vec![HirStmt::Let {
+                            name: "arm_s".to_string(),
+                            def_id: DefId(92012),
+                            ty: ptr_ty.clone(),
+                            init: Some(str_concat_call()),
+                            span: sp,
+                        }],
+                        expr: Some(Box::new(HirExpr::Ident(
+                            "arm_s".to_string(),
+                            DefId(92012),
+                            ptr_ty.clone(),
+                            sp,
+                        ))),
+                        span: sp,
+                    },
+                    ty: ptr_ty.clone(),
+                },
+            },
+            HirArm {
+                pattern: Pattern::Wildcard,
+                bindings: vec![],
+                guard: None,
+                body: HirExpr::Block {
+                    block: HirBlock {
+                        stmts: vec![HirStmt::Let {
+                            name: "arm_s2".to_string(),
+                            def_id: DefId(92013),
+                            ty: ptr_ty.clone(),
+                            init: Some(str_concat_call()),
+                            span: sp,
+                        }],
+                        expr: Some(Box::new(HirExpr::Literal(Literal::Int(7)))),
+                        span: sp,
+                    },
+                    ty: ptr_ty.clone(),
+                },
+            },
+        ],
+        ty: ptr_ty.clone(),
+    };
+    let f = HirForge {
+        name: "raii_cov".to_string(),
+        def_id: DefId(92000),
+        params: vec![],
+        ret_type: i32_ty.clone(),
+        body: Some(HirBlock {
+            stmts: vec![
+                HirStmt::Expr(non_alloc_call),
+                HirStmt::Expr(indirect_call),
+                HirStmt::Expr(block_returning_alloc),
+                HirStmt::Expr(HirExpr::Binary(
+                    BinaryOp::And,
+                    Box::new(HirExpr::Literal(Literal::Bool(true))),
+                    Box::new(rhs_block_with_local),
+                    bool_ty.clone(),
+                )),
+                HirStmt::Expr(branch_with_local_drop),
+                HirStmt::Expr(HirExpr::Block {
+                    block: HirBlock {
+                        stmts: vec![HirStmt::Expr(HirExpr::Return(Some(Box::new(
+                            HirExpr::Literal(Literal::Int(0)),
+                        ))))],
+                        expr: Some(Box::new(str_concat_call())),
+                        span: sp,
+                    },
+                    ty: ptr_ty.clone(),
+                }),
+                HirStmt::Expr(HirExpr::Binary(
+                    BinaryOp::Or,
+                    Box::new(HirExpr::Literal(Literal::Bool(false))),
+                    Box::new(rhs_block_with_local_and_ret),
+                    bool_ty.clone(),
+                )),
+            ],
+            expr: None,
+            span: sp,
+        }),
+        requires: vec![],
+        ensures: vec![],
+        attributes: vec![],
+        name_span: sp,
+        span: sp,
+    };
+    let mut lowerer = MirLowerer::new();
+    let body = lowerer.lower_forge(&f);
+    let mut free_calls = 0usize;
+    for blk in body.blocks.node_weights() {
+        for inst in &blk.instructions {
+            if let izel_mir::Instruction::Call(_, name, _) = inst {
+                if name == "__izel_auto_free" {
+                    free_calls += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        free_calls >= 3,
+        "expected >=3 auto-free calls, got {free_calls}"
+    );
 }

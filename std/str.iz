@@ -378,7 +378,8 @@ forge str_join2(a: str, sep: str, b: str) -> str {
 }
 
 forge str_repeat(s: str, count: int) -> str {
-    given count <= 0 || len(s) == 0 {
+    let slen = len(s)
+    given count <= 0 || slen == 0 || count > 1000000 || count > 16777216 / slen {
         give concat("", "")
     }
     let ~acc = concat("", "")

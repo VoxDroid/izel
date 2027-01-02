@@ -3112,7 +3112,7 @@ fn test_v100_pillar5_three_zero_free_dogfood_apps() {
         ("examples/v1_https_rest_cli.iz", "REST OK: izel-cloud"),
         (
             "examples/v1_native_gui_calculator.iz",
-            "GUI CALC OK: frames=1",
+            "GUI CALC OK: frames=2",
         ),
         ("examples/v1_json_http_server.iz", "JSON HTTP SERVER OK"),
     ];
@@ -3121,6 +3121,23 @@ fn test_v100_pillar5_three_zero_free_dogfood_apps() {
         assert!(
             !src.contains("free("),
             "{rel} must not contain manual free() calls"
+        );
+        // Verify automatic RAII lowering emits __izel_auto_free in LLVM IR
+        let ir_out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+            .arg(root.join(rel))
+            .arg("--emit")
+            .arg("llvm-ir")
+            .env("IZEL_STD_PATH", &std_path)
+            .output()
+            .unwrap();
+        assert!(
+            ir_out.status.success(),
+            "{rel} --emit llvm-ir failed: {}",
+            String::from_utf8_lossy(&ir_out.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&ir_out.stdout).contains("@free("),
+            "{rel} LLVM IR must contain automatic __izel_auto_free cleanup"
         );
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
             .arg(root.join(rel))
@@ -3139,4 +3156,39 @@ fn test_v100_pillar5_three_zero_free_dogfood_apps() {
             "{rel} missing expected '{expected}' in stdout: {stdout}"
         );
     }
+
+    // Exercise live loopback HTTP path of v1_https_rest_cli.iz via IZEL_DEMO_URL
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut req_buf = [0u8; 512];
+            let _ = std::io::Read::read(&mut stream, &mut req_buf);
+            let body = r#"{"service":"izel-live","status":200}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = std::io::Write::write_all(&mut stream, resp.as_bytes());
+        }
+    });
+    let live_out = std::process::Command::new(env!("CARGO_BIN_EXE_izelc"))
+        .arg(root.join("examples/v1_https_rest_cli.iz"))
+        .arg("--run")
+        .env("IZEL_STD_PATH", &std_path)
+        .env("IZEL_DEMO_URL", format!("http://127.0.0.1:{port}/status"))
+        .output()
+        .unwrap();
+    let _ = srv.join();
+    assert!(
+        live_out.status.success(),
+        "live v1_https_rest_cli failed: {}",
+        String::from_utf8_lossy(&live_out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&live_out.stdout).contains("izel-live"),
+        "live v1_https_rest_cli missing live response: {}",
+        String::from_utf8_lossy(&live_out.stdout)
+    );
 }

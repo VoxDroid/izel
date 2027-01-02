@@ -21,6 +21,7 @@ const MAX_IO_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TIMEOUT_MS: u64 = 60_000;
 const MAX_THREAD_ITERS: i32 = 1_000_000;
 
+#[no_mangle]
 pub extern "C" fn izel_str_slice(s: *const c_char, start: i32, end: i32) -> *mut c_char {
     let Some(st) = c_ptr_to_string(s) else {
         return alloc_runtime_string("");
@@ -36,6 +37,7 @@ pub extern "C" fn izel_str_slice(s: *const c_char, start: i32, end: i32) -> *mut
     alloc_runtime_string(&slice)
 }
 
+#[no_mangle]
 pub extern "C" fn izel_str_concat(a: *const c_char, b: *const c_char) -> *mut c_char {
     let sa = c_ptr_to_string(a).unwrap_or_default();
     let sb = c_ptr_to_string(b).unwrap_or_default();
@@ -45,11 +47,13 @@ pub extern "C" fn izel_str_concat(a: *const c_char, b: *const c_char) -> *mut c_
     alloc_runtime_string(&out)
 }
 
+#[no_mangle]
 pub extern "C" fn izel_str_trim(s: *const c_char) -> *mut c_char {
     let st = c_ptr_to_string(s).unwrap_or_default();
     alloc_runtime_string(st.trim())
 }
 
+#[no_mangle]
 pub extern "C" fn izel_str_replace(
     s: *const c_char,
     from: *const c_char,
@@ -64,11 +68,13 @@ pub extern "C" fn izel_str_replace(
     alloc_runtime_string(&st.replace(&f, &t))
 }
 
+#[no_mangle]
 pub extern "C" fn izel_str_to_lower(s: *const c_char) -> *mut c_char {
     let st = c_ptr_to_string(s).unwrap_or_default();
     alloc_runtime_string(&st.to_lowercase())
 }
 
+#[no_mangle]
 pub extern "C" fn izel_str_to_upper(s: *const c_char) -> *mut c_char {
     let st = c_ptr_to_string(s).unwrap_or_default();
     alloc_runtime_string(&st.to_uppercase())
@@ -264,6 +270,7 @@ fn read_sync() -> std::sync::RwLockReadGuard<'static, SyncRegistry> {
 // Filesystem expansion intrinsics (`std/fs`)
 // ============================================================================
 
+#[no_mangle]
 pub extern "C" fn izel_fs_mkdir_all(path: *const c_char) -> i32 {
     let Some(p) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -339,6 +346,7 @@ fn is_safe_remove_dir_target(p: &str) -> bool {
     true
 }
 
+#[no_mangle]
 pub extern "C" fn izel_fs_remove_dir_all(path: *const c_char) -> i32 {
     let Some(p) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -361,6 +369,7 @@ pub extern "C" fn izel_fs_remove_dir_all(path: *const c_char) -> i32 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_fs_rename(from: *const c_char, to: *const c_char) -> i32 {
     let (Some(src), Some(dst)) = (c_ptr_to_string(from), c_ptr_to_string(to)) else {
         set_io_last_status(-1);
@@ -382,6 +391,7 @@ pub extern "C" fn izel_fs_rename(from: *const c_char, to: *const c_char) -> i32 
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_fs_copy(from: *const c_char, to: *const c_char) -> i64 {
     let (Some(src), Some(dst)) = (c_ptr_to_string(from), c_ptr_to_string(to)) else {
         set_io_last_status(-1);
@@ -403,6 +413,7 @@ pub extern "C" fn izel_fs_copy(from: *const c_char, to: *const c_char) -> i64 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_fs_file_size(path: *const c_char) -> i64 {
     let Some(p) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -424,6 +435,7 @@ pub extern "C" fn izel_fs_file_size(path: *const c_char) -> i64 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_fs_is_dir(path: *const c_char) -> i32 {
     let Some(p) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -441,6 +453,7 @@ pub extern "C" fn izel_fs_is_dir(path: *const c_char) -> i32 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_fs_is_file(path: *const c_char) -> i32 {
     let Some(p) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -458,6 +471,7 @@ pub extern "C" fn izel_fs_is_file(path: *const c_char) -> i32 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_fs_mtime_secs(path: *const c_char) -> i64 {
     let Some(p) = c_ptr_to_string(path) else {
         set_io_last_status(-1);
@@ -485,6 +499,7 @@ pub extern "C" fn izel_fs_mtime_secs(path: *const c_char) -> i64 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_fs_temp_dir() -> *mut c_char {
     set_io_last_status(0);
     let dir = std::env::temp_dir();
@@ -496,6 +511,7 @@ pub extern "C" fn izel_fs_temp_dir() -> *mut c_char {
 // Networking intrinsics (`std/net`: TCP & UDP)
 // ============================================================================
 
+#[no_mangle]
 pub extern "C" fn izel_net_tcp_listen(addr: *const c_char) -> i32 {
     let Some(addr_str) = c_ptr_to_string(addr) else {
         set_io_last_status(-1);
@@ -536,6 +552,7 @@ pub extern "C" fn izel_net_tcp_listen(addr: *const c_char) -> i32 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_net_tcp_local_port(handle: i32) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -612,6 +629,7 @@ fn poll_fd_ready(fd: libc::c_int, poll_ms: libc::c_int) -> std::io::Result<bool>
     poll_rc_to_result(rc, pfd.revents)
 }
 
+#[no_mangle]
 pub extern "C" fn izel_net_tcp_accept(handle: i32, timeout_ms: i32) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -839,6 +857,7 @@ fn tcp_connect_str(addr_str: &str, timeout_ms: i32) -> i32 {
     tcp_connect_addrs(&addrs, timeout_ms)
 }
 
+#[no_mangle]
 pub extern "C" fn izel_net_tcp_connect(addr: *const c_char, timeout_ms: i32) -> i32 {
     let Some(addr_str) = c_ptr_to_string(addr) else {
         set_io_last_status(-1);
@@ -855,6 +874,7 @@ fn format_host_port(host: &str, port: i32) -> String {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_net_tcp_connect_port(
     host: *const c_char,
     port: i32,
@@ -993,6 +1013,7 @@ fn tcp_write_checked(handle: i32, bytes: &[u8], byte_len_opt: Option<i32>, timeo
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_net_tcp_write(handle: i32, data: *const c_char) -> i32 {
     let Some(payload) = c_ptr_to_string(data) else {
         set_io_last_status(-1);
@@ -1008,6 +1029,7 @@ fn raw_bytes_from_ptr<'a>(data: *const u8, len: i32) -> Option<&'a [u8]> {
     Some(unsafe { std::slice::from_raw_parts(data, len as usize) })
 }
 
+#[no_mangle]
 pub extern "C" fn izel_net_tcp_write_bytes(
     handle: i32,
     data: *const u8,
@@ -1132,6 +1154,7 @@ fn read_tcp_raw_bytes(handle: i32, max_bytes: i32, timeout_ms: i32) -> Option<Ve
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_net_tcp_read(handle: i32, max_bytes: i32, timeout_ms: i32) -> *mut c_char {
     match read_tcp_raw_bytes(handle, max_bytes, timeout_ms) {
         Some(bytes) => alloc_runtime_string(&String::from_utf8_lossy(&bytes)),
@@ -1140,6 +1163,7 @@ pub extern "C" fn izel_net_tcp_read(handle: i32, max_bytes: i32, timeout_ms: i32
 }
 
 /// Binary-safe TCP read returning exact lowercase hex bytes without UTF-8 lossy replacement.
+#[no_mangle]
 pub extern "C" fn izel_net_tcp_read_hex(
     handle: i32,
     max_bytes: i32,
@@ -1158,6 +1182,7 @@ pub extern "C" fn izel_net_tcp_read_hex(
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_net_tcp_close(handle: i32) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1183,6 +1208,7 @@ pub extern "C" fn izel_net_tcp_close(handle: i32) -> i32 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_net_udp_bind(addr: *const c_char) -> i32 {
     let Some(addr_str) = c_ptr_to_string(addr) else {
         set_io_last_status(-1);
@@ -1212,6 +1238,7 @@ pub extern "C" fn izel_net_udp_bind(addr: *const c_char) -> i32 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_net_udp_local_port(handle: i32) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1278,6 +1305,7 @@ fn udp_send_to_str(handle: i32, addr_str: &str, payload: &str) -> i32 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_net_udp_send_to(
     handle: i32,
     addr: *const c_char,
@@ -1294,6 +1322,7 @@ pub extern "C" fn izel_net_udp_send_to(
     udp_send_to_str(handle, &addr_str, &payload)
 }
 
+#[no_mangle]
 pub extern "C" fn izel_net_udp_send_to_port(
     handle: i32,
     host: *const c_char,
@@ -1396,6 +1425,7 @@ fn net_udp_recv_bytes(handle: i32, max_bytes: i32, timeout_ms: i32) -> Option<Ve
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_net_udp_recv(handle: i32, max_bytes: i32, timeout_ms: i32) -> *mut c_char {
     match net_udp_recv_bytes(handle, max_bytes, timeout_ms) {
         Some(bytes) => {
@@ -1406,6 +1436,7 @@ pub extern "C" fn izel_net_udp_recv(handle: i32, max_bytes: i32, timeout_ms: i32
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_net_udp_recv_hex(
     handle: i32,
     max_bytes: i32,
@@ -1424,6 +1455,7 @@ pub extern "C" fn izel_net_udp_recv_hex(
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_net_udp_close(handle: i32) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1444,6 +1476,7 @@ pub extern "C" fn izel_net_udp_close(handle: i32) -> i32 {
 // Sync intrinsics (`std/sync`: Atomics, Mutex, Channels)
 // ============================================================================
 
+#[no_mangle]
 pub extern "C" fn izel_sync_atomic_new(initial: i64) -> i32 {
     let mut reg = lock_sync();
     {
@@ -1457,6 +1490,7 @@ pub extern "C" fn izel_sync_atomic_new(initial: i64) -> i32 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_sync_atomic_load(handle: i32) -> i64 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1478,6 +1512,7 @@ pub extern "C" fn izel_sync_atomic_load(handle: i32) -> i64 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_sync_atomic_store(handle: i32, val: i64) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1500,6 +1535,7 @@ pub extern "C" fn izel_sync_atomic_store(handle: i32, val: i64) -> i32 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_sync_atomic_fetch_add(handle: i32, delta: i64) -> i64 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1521,6 +1557,7 @@ pub extern "C" fn izel_sync_atomic_fetch_add(handle: i32, delta: i64) -> i64 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_sync_atomic_cas(handle: i32, expected: i64, desired: i64) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1548,6 +1585,7 @@ pub extern "C" fn izel_sync_atomic_cas(handle: i32, expected: i64, desired: i64)
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_sync_atomic_free(handle: i32) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1564,6 +1602,7 @@ pub extern "C" fn izel_sync_atomic_free(handle: i32) -> i32 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_sync_mutex_new(initial: i64) -> i32 {
     let mut reg = lock_sync();
     {
@@ -1577,6 +1616,7 @@ pub extern "C" fn izel_sync_mutex_new(initial: i64) -> i32 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_sync_mutex_get(handle: i32) -> i64 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1599,6 +1639,7 @@ pub extern "C" fn izel_sync_mutex_get(handle: i32) -> i64 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_sync_mutex_set(handle: i32, val: i64) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1622,6 +1663,7 @@ pub extern "C" fn izel_sync_mutex_set(handle: i32, val: i64) -> i32 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_sync_mutex_add(handle: i32, delta: i64) -> i64 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1645,6 +1687,7 @@ pub extern "C" fn izel_sync_mutex_add(handle: i32, delta: i64) -> i64 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_sync_mutex_free(handle: i32) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1661,6 +1704,7 @@ pub extern "C" fn izel_sync_mutex_free(handle: i32) -> i32 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_sync_chan_new() -> i32 {
     let (tx, rx) = mpsc::channel();
     let mut reg = lock_sync();
@@ -1675,6 +1719,7 @@ pub extern "C" fn izel_sync_chan_new() -> i32 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_sync_chan_send(handle: i32, val: i64) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1702,6 +1747,7 @@ pub extern "C" fn izel_sync_chan_send(handle: i32, val: i64) -> i32 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_sync_chan_recv(handle: i32, timeout_ms: i32) -> i64 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1736,6 +1782,7 @@ pub extern "C" fn izel_sync_chan_recv(handle: i32, timeout_ms: i32) -> i64 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_sync_chan_free(handle: i32) -> i32 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1756,6 +1803,7 @@ pub extern "C" fn izel_sync_chan_free(handle: i32) -> i32 {
 // Thread intrinsics (`std/thread`)
 // ============================================================================
 
+#[no_mangle]
 pub extern "C" fn izel_thread_available_parallelism() -> i32 {
     set_io_last_status(0);
     std::thread::available_parallelism()
@@ -1764,6 +1812,7 @@ pub extern "C" fn izel_thread_available_parallelism() -> i32 {
         .min(i32::MAX as usize) as i32
 }
 
+#[no_mangle]
 pub extern "C" fn izel_thread_current_id() -> i64 {
     static NEXT_TID: AtomicI64 = AtomicI64::new(1);
     thread_local! {
@@ -1773,11 +1822,13 @@ pub extern "C" fn izel_thread_current_id() -> i64 {
     THIS_TID.with(|id| *id)
 }
 
+#[no_mangle]
 pub extern "C" fn izel_thread_yield() {
     set_io_last_status(0);
     std::thread::yield_now();
 }
 
+#[no_mangle]
 pub extern "C" fn izel_thread_sleep_ms(ms: i32) -> i32 {
     if ms < 0 {
         set_io_last_status(-1);
@@ -1789,6 +1840,7 @@ pub extern "C" fn izel_thread_sleep_ms(ms: i32) -> i32 {
     0
 }
 
+#[no_mangle]
 pub extern "C" fn izel_thread_spawn_add(atomic_handle: i32, delta: i64, iterations: i32) -> i32 {
     if atomic_handle <= 0 || !(0..=MAX_THREAD_ITERS).contains(&iterations) {
         set_io_last_status(-1);
@@ -1832,6 +1884,7 @@ pub extern "C" fn izel_thread_spawn_add(atomic_handle: i32, delta: i64, iteratio
     id
 }
 
+#[no_mangle]
 pub extern "C" fn izel_thread_join(handle: i32) -> i64 {
     if handle <= 0 {
         set_io_last_status(-1);
@@ -1898,14 +1951,23 @@ fn is_valid_http_method(method: &str) -> bool {
 }
 
 fn parse_http_url(url: &str) -> Option<(String, u16, String)> {
-    if has_http_ctl_or_nul(url) || url.len() < 7 || !url[..7].eq_ignore_ascii_case("http://") {
+    if has_http_ctl_or_nul(url)
+        || url
+            .as_bytes()
+            .get(..7)
+            .is_none_or(|prefix| !prefix.eq_ignore_ascii_case(b"http://"))
+    {
         return None;
     }
     let rest = &url[7..];
     let split_idx = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..split_idx];
     let after = &rest[split_idx..];
-    if authority.is_empty() {
+    if authority.is_empty()
+        || authority.contains(' ')
+        || authority.contains('@')
+        || authority.contains('\\')
+    {
         return None;
     }
     let without_frag = after.split('#').next().unwrap_or("");
@@ -1939,7 +2001,7 @@ fn parse_http_url(url: &str) -> Option<(String, u16, String)> {
             None => (authority.to_string(), 80u16),
         }
     };
-    if host.is_empty() {
+    if host.is_empty() || port == 0 {
         return None;
     }
     Some((host, port, path))
@@ -1992,10 +2054,13 @@ fn http_plaintext_request(
         .write_all(req.as_bytes())
         .and_then(|()| {
             stream
-                .take(MAX_HTTP_RESPONSE_BYTES as u64)
+                .take((MAX_HTTP_RESPONSE_BYTES + 1) as u64)
                 .read_to_end(&mut buf)
         })
         .ok()?;
+    if buf.len() > MAX_HTTP_RESPONSE_BYTES {
+        return None;
+    }
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
@@ -2034,19 +2099,40 @@ fn https_os_tls_request(
         cmd.arg("-H").arg(format!("Content-Type: {content_type}"));
     }
     if !body.is_empty() {
-        cmd.arg("--data-raw").arg(body);
+        cmd.arg("--data-binary").arg("@-");
+        cmd.stdin(std::process::Stdio::piped());
+    } else {
+        cmd.stdin(std::process::Stdio::null());
     }
+    cmd.stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
     cmd.arg("--").arg(url);
-    let out = cmd.output().ok()?;
-    if !out.status.success() {
+    let mut child = cmd.spawn().ok()?;
+    if !body.is_empty() {
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        let _ = stdin.write_all(body.as_bytes());
+    }
+    let mut buf = Vec::new();
+    let stdout = child.stdout.take().expect("piped stdout");
+    let _ = stdout
+        .take((MAX_HTTP_RESPONSE_BYTES + 1) as u64)
+        .read_to_end(&mut buf);
+    if buf.len() > MAX_HTTP_RESPONSE_BYTES {
+        let _ = child.kill();
+        let _ = child.wait();
         return None;
     }
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    let status = child.wait().ok()?;
+    if !status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
 /// Executes an HTTP or OS-native TLS HTTPS request and returns the raw HTTP response
 /// (status line + headers + `\r\n\r\n` + body) as a heap-allocated C string.
 /// Returns `""` and sets `io_last_status(-1)` on invalid input or transport failure.
+#[no_mangle]
 pub extern "C" fn izel_net_https_request(
     method: *const c_char,
     url: *const c_char,
@@ -2207,6 +2293,7 @@ fn glyph_5x7(ch: u8) -> [u8; 7] {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_ui_window_open(title: *const c_char, width: i32, height: i32) -> i32 {
     if c_ptr_to_string(title).is_none()
         || width <= 0
@@ -2259,6 +2346,7 @@ pub extern "C" fn izel_ui_window_open(title: *const c_char, width: i32, height: 
     id
 }
 
+#[no_mangle]
 pub extern "C" fn izel_ui_window_clear(win: i32, color_xrgb: i32) -> i32 {
     let mut reg = lock_ui();
     let Some(w) = reg.windows.get_mut(&win) else {
@@ -2271,6 +2359,7 @@ pub extern "C" fn izel_ui_window_clear(win: i32, color_xrgb: i32) -> i32 {
     0
 }
 
+#[no_mangle]
 pub extern "C" fn izel_ui_window_fill_rect(
     win: i32,
     x: i32,
@@ -2279,15 +2368,15 @@ pub extern "C" fn izel_ui_window_fill_rect(
     rh: i32,
     color_xrgb: i32,
 ) -> i32 {
-    if rw <= 0 || rh <= 0 {
-        set_io_last_status(0);
-        return 0;
-    }
     let mut reg = lock_ui();
     let Some(w) = reg.windows.get_mut(&win) else {
         set_io_last_status(-1);
         return -1;
     };
+    if rw <= 0 || rh <= 0 {
+        set_io_last_status(0);
+        return 0;
+    }
     let x0 = x.max(0) as usize;
     let y0 = y.max(0) as usize;
     let x1 = (x.saturating_add(rw)).max(0).min(w.width as i32) as usize;
@@ -2303,6 +2392,7 @@ pub extern "C" fn izel_ui_window_fill_rect(
     0
 }
 
+#[no_mangle]
 pub extern "C" fn izel_ui_window_draw_text(
     win: i32,
     x: i32,
@@ -2324,24 +2414,27 @@ pub extern "C" fn izel_ui_window_draw_text(
     for b in s.bytes() {
         let glyph = glyph_5x7(b);
         for (gy, bits) in glyph.iter().enumerate() {
-            let py = y + gy as i32;
-            if py >= 0 && (py as usize) < w.height {
-                for gx in 0..5 {
-                    if (bits & (1 << (4 - gx))) != 0 {
-                        let px = cx + gx;
-                        if px >= 0 && (px as usize) < w.width {
-                            w.pixels[(py as usize) * w.width + (px as usize)] = c;
+            if let Some(py) = y.checked_add(gy as i32) {
+                if py >= 0 && (py as usize) < w.height {
+                    for gx in 0..5 {
+                        if (bits & (1 << (4 - gx))) != 0 {
+                            if let Some(px) = cx.checked_add(gx) {
+                                if px >= 0 && (px as usize) < w.width {
+                                    w.pixels[(py as usize) * w.width + (px as usize)] = c;
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        cx += 6;
+        cx = cx.saturating_add(6);
     }
     set_io_last_status(0);
     0
 }
 
+#[no_mangle]
 pub extern "C" fn izel_ui_window_present(win: i32) -> i32 {
     let mut reg = lock_ui();
     let Some(w) = reg.windows.get_mut(&win) else {
@@ -2353,6 +2446,7 @@ pub extern "C" fn izel_ui_window_present(win: i32) -> i32 {
     w.frames.min(i32::MAX as u64) as i32
 }
 
+#[no_mangle]
 pub extern "C" fn izel_ui_window_push_event(win: i32, kind: i32, a: i32, b: i32) -> i32 {
     let mut reg = lock_ui();
     let Some(w) = reg.windows.get_mut(&win) else {
@@ -2368,6 +2462,7 @@ pub extern "C" fn izel_ui_window_push_event(win: i32, kind: i32, a: i32, b: i32)
     0
 }
 
+#[no_mangle]
 pub extern "C" fn izel_ui_window_poll_event(win: i32) -> i64 {
     let mut reg = lock_ui();
     let Some(w) = reg.windows.get_mut(&win) else {
@@ -2386,6 +2481,7 @@ pub extern "C" fn izel_ui_window_poll_event(win: i32) -> i64 {
     }
 }
 
+#[no_mangle]
 pub extern "C" fn izel_ui_window_get_pixel(win: i32, x: i32, y: i32) -> i32 {
     let reg = lock_ui();
     let Some(w) = reg.windows.get(&win) else {
@@ -2400,6 +2496,7 @@ pub extern "C" fn izel_ui_window_get_pixel(win: i32, x: i32, y: i32) -> i32 {
     w.pixels[(y as usize) * w.width + (x as usize)] as i32
 }
 
+#[no_mangle]
 pub extern "C" fn izel_ui_window_close(win: i32) -> i32 {
     let mut reg = lock_ui();
     if reg.windows.remove(&win).is_some() {
@@ -4390,6 +4487,74 @@ mod v0292_sys_runtime_tests {
         assert!(w_collide > 0 && w_collide != w_wrap);
         assert_eq!(izel_ui_window_close(w_collide), 0);
         assert_eq!(izel_ui_window_close(w_wrap), 0);
+        // Exercise parse_http_url '@', '\', and port 0 guards
+        assert!(parse_http_url("http://user@127.0.0.1/").is_none());
+        assert!(parse_http_url("http://127.0.0.1\\evil/").is_none());
+        assert!(parse_http_url("http://127.0.0.1:0/").is_none());
+        // Exercise draw_text i32::MAX overflow guard
+        let w_ovf = izel_ui_window_open(c_title.as_ptr(), 8, 8);
+        assert!(w_ovf > 0);
+        let c_hi = CString::new("A").unwrap();
+        assert_eq!(
+            izel_ui_window_draw_text(w_ovf, i32::MAX, i32::MAX, c_hi.as_ptr(), 0xFFFFFF),
+            0
+        );
+        assert_eq!(
+            izel_ui_window_draw_text(w_ovf, i32::MAX, 0, c_hi.as_ptr(), 0xFFFFFF),
+            0
+        );
+        assert_eq!(izel_ui_window_close(w_ovf), 0);
+        // Exercise plaintext HTTP MAX_HTTP_RESPONSE_BYTES overflow rejection
+        {
+            let big_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let big_port = big_listener.local_addr().unwrap().port();
+            let big_t = std::thread::spawn(move || {
+                if let Ok((mut s, _)) = big_listener.accept() {
+                    let mut req = [0u8; 512];
+                    let _ = s.read(&mut req);
+                    let chunk = vec![b'a'; 65536];
+                    for _ in 0..((MAX_HTTP_RESPONSE_BYTES / 65536) + 2) {
+                        if s.write_all(&chunk).is_err() {
+                            break;
+                        }
+                    }
+                }
+            });
+            assert!(http_plaintext_request(
+                "GET",
+                &format!("http://127.0.0.1:{big_port}/big"),
+                "",
+                "",
+                2000
+            )
+            .is_none());
+            let _ = big_t.join();
+        }
+        // Exercise HTTPS curl MAX_HTTP_RESPONSE_BYTES overflow kill path
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let ovf_script =
+                std::env::temp_dir().join(format!("izel_fake_curl_ovf_{}.sh", std::process::id()));
+            std::fs::write(
+                &ovf_script,
+                format!(
+                    "#!/bin/sh\ndd if=/dev/zero bs=65536 count={} 2>/dev/null | tr '\\0' 'a'\n",
+                    (MAX_HTTP_RESPONSE_BYTES / 65536) + 2
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&ovf_script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let prev_tool = std::env::var("IZEL_HTTPS_TOOL").ok();
+            std::env::set_var("IZEL_HTTPS_TOOL", &ovf_script);
+            assert!(https_os_tls_request("GET", "https://127.0.0.1/big", "", "", 2000).is_none());
+            if let Some(p) = prev_tool {
+                std::env::set_var("IZEL_HTTPS_TOOL", p);
+            } else {
+                std::env::remove_var("IZEL_HTTPS_TOOL");
+            }
+            let _ = std::fs::remove_file(&ovf_script);
+        }
         for bw in big_wins {
             assert_eq!(izel_ui_window_close(bw), 0);
         }

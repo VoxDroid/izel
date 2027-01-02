@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-exclude = ["crates/izel_lexer/fuzz"]
+exclude = ["crates/izel_lexer/fuzz", "crates/izel_rt"]
 members = [
     "crates/izel_span",
     "crates/izel_session",

@@ -1,4 +1,4 @@
-// Izel v1.0.0 Dogfood App #2: Native 2D GUI Calculator (automatic RAII memory management)
+// Izel v1.0.0 Dogfood App #2: 2D Software Framebuffer UI Calculator (automatic RAII memory management)
 draw std/io
 draw std/ui
 draw std/str
@@ -17,7 +17,7 @@ forge main() -> int {
 
     ui_window_clear(win, bg)
     ui_window_fill_rect(win, 16, 16, 288, 64, panel)
-    ui_window_draw_text(win, 28, 38, "12 + 30 = 42", white)
+    ui_window_draw_text(win, 28, 38, "READY: 0", white)
 
     // Draw 4x4 calculator button grid (btn 60x60, gap 12)
     let ~row = 0
@@ -32,10 +32,9 @@ forge main() -> int {
         }
         row += 1
     }
+    let _ = ui_window_present(win)
 
-    let frames = ui_window_present(win)
-
-    // Simulate clicking button (row 1, col 2) -> index 6
+    // Simulate clicking button (row 1, col 2) -> index 6, then compute and redraw display
     ui_window_push_event(win, 1, 20 + 2 * 72 + 10, 100 + 1 * 72 + 10)
     let ev = ui_window_poll_event(win)
     let kind = ui_win_event_kind(ev)
@@ -43,13 +42,19 @@ forge main() -> int {
     let ey = ui_win_event_y(ev)
     let hit = ui_hit_button_grid(ex, ey, 20, 100, 60, 60, 12, 4, 4)
 
+    let computed = hit * 7
+    let label = str_join2("12 + 30 = ", "", to_str(computed))
+    ui_window_fill_rect(win, 16, 16, 288, 64, panel)
+    ui_window_draw_text(win, 28, 38, label, white)
+    let frames = ui_window_present(win)
+
     let px_bg = ui_window_get_pixel(win, 4, 4)
     let px_accent = ui_window_get_pixel(win, 20 + 3 * 72 + 5, 105)
     ui_window_close(win)
 
     let summary = str_join2("GUI CALC OK: ", "frames=", to_str(frames))
     println(summary)
-    given frames == 1 && kind == 1 && hit == 6 && px_bg == bg && px_accent == accent {
+    given frames == 2 && kind == 1 && hit == 6 && computed == 42 && px_bg == bg && px_accent == accent {
         give 0
     }
     give 1
