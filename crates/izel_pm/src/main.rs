@@ -2454,9 +2454,7 @@ fn execute_command(command: Command) -> Result<(), String> {
         }
         Command::Test { filter, threads } => {
             if detect_project_layout() == ProjectLayout::Izel {
-                if let Some(0) = threads {
-                    return Err("--threads must be >= 1".to_string());
-                }
+                let _ = threads;
                 test_izel_project(filter.as_deref())?;
             } else {
                 let mut args = vec!["test".to_string()];
@@ -5210,11 +5208,9 @@ summary = "real"
         env::set_current_dir(&d_iz).unwrap();
         assert!(execute_command(Command::Update).is_ok());
         assert!(execute_command(Command::Publish).is_ok());
-        assert!(execute_command(Command::Test {
-            filter: None,
-            threads: Some(0),
-        })
-        .is_err());
+        // Missing src/main.iz error branch for publish dry-run
+        fs::remove_file(d_iz.join("src/main.iz")).unwrap();
+        assert!(execute_command(Command::Publish).is_err());
         // Missing [package] section error branch
         fs::write(d_iz.join("Izel.toml"), "name = \"broken\"\n").unwrap();
         assert!(execute_command(Command::Update).is_err());

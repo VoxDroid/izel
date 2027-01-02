@@ -2139,3 +2139,95 @@ fn test_v100_fix_wave3_zone_exit_and_raii_soundness() {
         "expected exactly 1 ZoneExit on early return, got {zone_exits}"
     );
 }
+
+#[test]
+fn test_v100_fix_wave3_given_mismatch_and_expr_drop() {
+    use izel_hir::*;
+    use izel_mir::lower::MirLowerer;
+    use izel_parser::ast::Literal;
+    use izel_resolve::DefId;
+    use izel_span::Span;
+    use izel_typeck::type_system::{PrimType, Type};
+
+    let sp = Span::dummy();
+    let str_ty = Type::Prim(PrimType::Str);
+
+    let mk_call = |name: &str, args: Vec<HirExpr>| {
+        HirExpr::Call(
+            Box::new(HirExpr::Ident(name.into(), DefId(0), Type::Error, sp)),
+            args,
+            vec![],
+            str_ty.clone(),
+        )
+    };
+    let mk_concat = |a: &str, b: &str| {
+        mk_call(
+            "concat",
+            vec![
+                HirExpr::Literal(Literal::Str(a.into())),
+                HirExpr::Literal(Literal::Str(b.into())),
+            ],
+        )
+    };
+    let mk_zone_new = || mk_call("zone_new", vec![HirExpr::Literal(Literal::Int(64))]);
+
+    // Case 1: Given with mismatched drop fns (__izel_auto_free vs zone_free)
+    let given_mismatch = HirExpr::Given {
+        cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
+        then_block: HirBlock {
+            stmts: vec![],
+            expr: Some(Box::new(mk_concat("a", "b"))),
+            span: sp,
+        },
+        else_expr: Some(Box::new(mk_zone_new())),
+        ty: str_ty.clone(),
+    };
+
+    // Case 2: Discarded expression statement Given with matching drop fns
+    let given_same_stmt = HirExpr::Given {
+        cond: Box::new(HirExpr::Literal(Literal::Bool(false))),
+        then_block: HirBlock {
+            stmts: vec![],
+            expr: Some(Box::new(mk_concat("x", "y"))),
+            span: sp,
+        },
+        else_expr: Some(Box::new(mk_concat("z", "w"))),
+        ty: str_ty.clone(),
+    };
+
+    let f = HirForge {
+        name: "given_cov_fw3".into(),
+        def_id: DefId(910),
+        params: vec![],
+        ret_type: Type::Prim(PrimType::Void),
+        body: Some(HirBlock {
+            stmts: vec![
+                HirStmt::Let {
+                    name: "mismatched".into(),
+                    def_id: DefId(911),
+                    ty: str_ty,
+                    init: Some(given_mismatch),
+                    span: sp,
+                },
+                HirStmt::Expr(given_same_stmt),
+            ],
+            expr: None,
+            span: sp,
+        }),
+        requires: vec![],
+        ensures: vec![],
+        attributes: vec![],
+        name_span: sp,
+        span: sp,
+    };
+
+    let mut lowerer = MirLowerer::new();
+    let body = lowerer.lower_forge(&f);
+    let auto_frees: usize = body
+        .blocks
+        .node_weights()
+        .flat_map(|b| b.instructions.iter())
+        .filter(|i| matches!(i, izel_mir::Instruction::Call(_, n, _) if n == "__izel_auto_free"))
+        .count();
+    assert_eq!(auto_frees, 1, "expected 1 auto-free, got {auto_frees}");
+}

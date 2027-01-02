@@ -1613,3 +1613,51 @@ fn test_v01140_pm_cli_init_command() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn test_v100_fix_wave3_izel_update_and_publish_cli() {
+    let bin = env!("CARGO_BIN_EXE_izel");
+    let root = std::env::temp_dir().join(format!("izel_pm_cli_fw3_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("Izel.toml"),
+        "[package]\nname = \"fw3_cli\"\nversion = \"1.0.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/main.iz"), "forge main() -> int { give 0 }\n").unwrap();
+
+    let up_ok = std::process::Command::new(bin)
+        .args(["update"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(up_ok.status.success(), "update failed: {:?}", up_ok);
+
+    let pub_ok = std::process::Command::new(bin)
+        .args(["publish"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(pub_ok.status.success(), "publish failed: {:?}", pub_ok);
+
+    // Missing src/main.iz fails publish dry-run
+    std::fs::remove_file(root.join("src/main.iz")).unwrap();
+    let pub_no_entry = std::process::Command::new(bin)
+        .args(["publish"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(!pub_no_entry.status.success());
+
+    // Missing [package] fails update and publish
+    std::fs::write(root.join("Izel.toml"), "name = \"broken\"\n").unwrap();
+    let up_bad = std::process::Command::new(bin)
+        .args(["update"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(!up_bad.status.success());
+
+    let _ = std::fs::remove_dir_all(&root);
+}

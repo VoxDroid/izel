@@ -6933,4 +6933,144 @@ mod tests {
             assert!(count_calls(&b_edge, "__izel_auto_free") >= 1);
         }
     }
+
+    #[test]
+    fn test_v100_unit_fix_wave3_given_mismatch_and_expr_drop() {
+        use izel_parser::ast::Literal;
+
+        let sp = Span::dummy();
+        let str_ty = Type::Prim(PrimType::Str);
+
+        let mk_call = |name: &str, args: Vec<HirExpr>| {
+            HirExpr::Call(
+                Box::new(HirExpr::Ident(name.into(), DefId(0), Type::Error, sp)),
+                args,
+                vec![],
+                str_ty.clone(),
+            )
+        };
+        let mk_concat = |a: &str, b: &str| {
+            mk_call(
+                "concat",
+                vec![
+                    HirExpr::Literal(Literal::Str(a.into())),
+                    HirExpr::Literal(Literal::Str(b.into())),
+                ],
+            )
+        };
+        let mk_zone_new = || mk_call("zone_new", vec![HirExpr::Literal(Literal::Int(64))]);
+
+        let given_mismatch = HirExpr::Given {
+            cond: Box::new(HirExpr::Literal(Literal::Bool(true))),
+            then_block: HirBlock {
+                stmts: vec![],
+                expr: Some(Box::new(mk_concat("a", "b"))),
+                span: sp,
+            },
+            else_expr: Some(Box::new(mk_zone_new())),
+            ty: str_ty.clone(),
+        };
+
+        let given_same_stmt = HirExpr::Given {
+            cond: Box::new(HirExpr::Literal(Literal::Bool(false))),
+            then_block: HirBlock {
+                stmts: vec![],
+                expr: Some(Box::new(mk_concat("x", "y"))),
+                span: sp,
+            },
+            else_expr: Some(Box::new(mk_concat("z", "w"))),
+            ty: str_ty.clone(),
+        };
+
+        let blk_discarded = HirExpr::Block {
+            block: HirBlock {
+                stmts: vec![HirStmt::Let {
+                    name: "tmp_blk".into(),
+                    def_id: DefId(921),
+                    ty: str_ty.clone(),
+                    init: Some(mk_concat("p", "q")),
+                    span: sp,
+                }],
+                expr: Some(Box::new(HirExpr::Ident(
+                    "tmp_blk".into(),
+                    DefId(921),
+                    str_ty.clone(),
+                    sp,
+                ))),
+                span: sp,
+            },
+            ty: str_ty.clone(),
+        };
+
+        let arg_blk = HirExpr::Block {
+            block: HirBlock {
+                stmts: vec![HirStmt::Let {
+                    name: "arg_tmp".into(),
+                    def_id: DefId(922),
+                    ty: str_ty.clone(),
+                    init: Some(mk_concat("r", "s")),
+                    span: sp,
+                }],
+                expr: Some(Box::new(HirExpr::Ident(
+                    "arg_tmp".into(),
+                    DefId(922),
+                    str_ty.clone(),
+                    sp,
+                ))),
+                span: sp,
+            },
+            ty: str_ty.clone(),
+        };
+
+        let call_with_arg_blk = mk_call("println", vec![arg_blk]);
+
+        let zone_early_ret = HirExpr::Zone {
+            name: "u_scratch".into(),
+            body: HirBlock {
+                stmts: vec![HirStmt::Expr(HirExpr::Return(None))],
+                expr: None,
+                span: sp,
+            },
+            ty: Type::Prim(PrimType::Void),
+        };
+
+        let f = HirForge {
+            name: "unit_fw3_cov".into(),
+            def_id: DefId(920),
+            params: vec![],
+            ret_type: Type::Prim(PrimType::Void),
+            body: Some(HirBlock {
+                stmts: vec![
+                    HirStmt::Let {
+                        name: "mismatched".into(),
+                        def_id: DefId(923),
+                        ty: str_ty,
+                        init: Some(given_mismatch),
+                        span: sp,
+                    },
+                    HirStmt::Expr(given_same_stmt),
+                    HirStmt::Expr(blk_discarded),
+                    HirStmt::Expr(call_with_arg_blk),
+                    HirStmt::Expr(zone_early_ret),
+                ],
+                expr: None,
+                span: sp,
+            }),
+            requires: vec![],
+            ensures: vec![],
+            attributes: vec![],
+            name_span: sp,
+            span: sp,
+        };
+
+        let mut lowerer = MirLowerer::new();
+        let body = lowerer.lower_forge(&f);
+        let auto_frees: usize = body
+            .blocks
+            .node_weights()
+            .flat_map(|b| b.instructions.iter())
+            .filter(|i| matches!(i, Instruction::Call(_, n, _) if n == "__izel_auto_free"))
+            .count();
+        assert_eq!(auto_frees, 3);
+    }
 }
